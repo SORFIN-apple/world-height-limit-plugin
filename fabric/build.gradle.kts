@@ -22,6 +22,10 @@ tasks.withType<AbstractArchiveTask>().configureEach {
     archiveVersion.set("")
 }
 
+sourceSets.main {
+    java.srcDirs("../shared/core/src/main/java")
+}
+
 dependencies {
     minecraft("com.mojang:minecraft:$minecraftVersion")
     mappings(loom.officialMojangMappings())

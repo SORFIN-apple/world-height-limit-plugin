@@ -1,31 +1,41 @@
 # IMPORTANT:
 # 1. Make a backup before enabling this plugin on an existing world.
-# 2. The plugin writes a datapack into each loaded world save folder.
+# 2. The plugin writes a datapack into the primary world save folder.
 # 3. A full server restart is required after datapack height changes.
-# 4. /worldheightlimit reload updates restrictions and messages immediately, but world height still needs a full restart.
+# 4. /worldheightlimit reload updates restrictions and messages immediately,
+#    but world height changes still need a full server restart.
 
+# Global default target build height (max 2031 for stable vanilla datapacks).
+# Individual dimensions below can optionally define their own target-max-y.
 target-max-y: 2031
 
-# bStats ID shared by all World Height Limit server versions.
+# bStats ID shared by World Height Limit server plugin builds.
 # Set to 0 to disable reporting for this plugin. Server owners may also disable
 # all bStats reporting in plugins/bStats/config.yml.
 metrics:
   bstats-plugin-id: ${bstatsPluginId}
 
-# These permission nodes can be changed if you want to integrate with a permission plugin.
+# Permission nodes (kept compatible with 1.x configs).
 bypass-permission: highbuildlimit.bypass
 reload-permission: highbuildlimit.reload
 status-permission: highbuildlimit.status
+set-permission: highbuildlimit.set
 fill-permission: highbuildlimit.fill
+
+# Optional tiered height permissions, e.g. worldheightlimit.limit.512 lets a group
+# build up to Y=512 without full bypass access. Leave empty to disable.
+limit-permission-prefix: worldheightlimit.limit
 
 messages:
   denied-build: "<red>Only admins can build above the normal height limit."
   denied-break: "<red>Only admins can break blocks above the normal height limit."
+  denied-target-max: "<red>You reached the configured world height limit (<white><max></white>)."
   no-permission: "<red>You do not have permission to use this command."
   reload-success: "<green>WorldHeightLimit config reloaded."
   reload-no-datapack-changes: "<yellow>Player restrictions were updated. World height changes still need a full restart."
   restart-required: "<yellow>Datapack files changed. Fully restart the server to apply world height changes."
   fill-success: "<green>Filled <white><count></white> blocks."
+  fill-scheduled: "<green>Scheduled fill of <white><count></white> blocks across <white><chunks></white> chunks (Folia)."
   platform-success: "<green>Platform created with <white><count></white> blocks."
   fill-too-large: "<red>That area is too large. Limit: <white><limit></white> blocks."
   invalid-block: "<red>Unknown or unsupported block: <white><input></white>"
@@ -49,6 +59,9 @@ build-restrictions:
     block-place: true
     block-break: true
     buckets: true
+    pistons: true
+    dispensers: true
+    growth: true
 
   nether:
     enabled: true
@@ -56,6 +69,9 @@ build-restrictions:
     block-place: true
     block-break: true
     buckets: true
+    pistons: true
+    dispensers: true
+    growth: true
 
   end:
     enabled: true
@@ -63,20 +79,35 @@ build-restrictions:
     block-place: true
     block-break: true
     buckets: true
+    pistons: true
+    dispensers: true
+    growth: true
+
+# Optional per-world restriction overrides by exact world name (e.g. Multiverse worlds):
+# world-overrides:
+#   creative_world:
+#     enabled: false
+#     vanilla-max-y: 319
+#     target-max-y: 1023
+world-overrides: {}
 
 dimensions:
   overworld:
     enabled: true
+    # Optional per-dimension override:
+    # target-max-y: 1023
     min-y: -64
     logical-height: 2096
     cloud-height: 192.33
 
   nether:
     enabled: true
+    # target-max-y: 255
     min-y: 0
     logical-height: 2032
 
   end:
     enabled: true
+    # target-max-y: 511
     min-y: 0
     logical-height: 2032

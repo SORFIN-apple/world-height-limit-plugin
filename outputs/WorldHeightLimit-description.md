@@ -1,21 +1,68 @@
 # World Height Limit
 
-World Height Limit raises the build ceiling by creating a datapack for each world. By default, the target is Y=2031. You can set a different height in the config and choose who may build above the vanilla limit.
+**Increase Minecraft's build height with an automatically generated datapack.** World Height Limit raises the top of the world (default **Y=2031**) and lets server owners control who can build above the normal vanilla height limit.
 
-## Server plugin
+The project includes **one universal server plugin JAR** for **Bukkit, Spigot, Paper, Purpur, and Folia (1.17–26.3)**, plus **Fabric** and **NeoForge** mods for singleplayer worlds and dedicated servers.
 
-Available for Bukkit, Spigot, Paper, Purpur and Folia on Minecraft 1.17–26.3. Download the JAR for your Minecraft version. The 1.20.5–1.20.6 builds are separate from the neighboring version ranges.
+## Supported Minecraft versions
 
-The plugin provides separate settings for the Overworld, Nether and End; permissions for high-altitude building; configurable messages; and commands for status, debugging, filling and creating platforms. The `/highbuildlimit` alias and `highbuildlimit.*` permissions remain available.
+| Platform | Version ranges | Notes |
+| --- | --- | --- |
+| Bukkit / Spigot / Paper / Purpur / Folia | 1.17–26.3 | Single universal JAR (Folia requires 1.19+) |
+| Fabric | 1.19.x, 1.20–1.20.4, 1.20.5–1.20.6, 1.21–1.21.11 | Requires Fabric API |
+| NeoForge | 1.20.2–1.20.4, 1.20.5–1.20.6, 1.21–1.21.11 | Standalone mod |
 
-**Installation:** Put the matching JAR in `plugins/` and start the server. On a fresh installation, the first start writes the datapack. Fully stop and start the server again to apply the new world height. A full restart is also needed after changing the configured height.
+## What it does
 
-Back up an existing world before changing its height. Keep the generated datapack installed if you have built above the vanilla limit.
+- Generates a datapack in the world save using the format required by that Minecraft version (1.17 through 26.3).
+- Lets you configure a global or per-dimension target height for the Overworld, Nether, and End, and removes disabled dimension files on reload.
+- Aligns generated datapack heights to Minecraft's 16-block sections and enforces configured build limits cleanly.
+- Protects against accidental height lowering with `/worldheightlimit set [scope] <maxY> confirm`.
 
-Anonymous server statistics are available on [bStats](https://bstats.org/plugin/bukkit/World%20Height%20Limit/34825). Server owners can disable reporting in `plugins/bStats/config.yml`.
+### Server plugin features
 
-## Fabric and NeoForge
+- Permission-based building above the vanilla limit (`highbuildlimit.bypass`) plus tiered group limits (`worldheightlimit.limit.<Y>`, e.g. `worldheightlimit.limit.512`).
+- Separate controls for block placing (including doors and beds), block breaking, buckets, pistons, dispensers, and plant/tree growth.
+- Optional per-world overrides (`world-overrides`) for custom worlds.
+- Configurable permissions, denial messages, and notification modes (`CHAT`, `ACTION_BAR`, `TITLE`, `BOTH`, `OFF`).
+- Folia-safe `/fill` and `/platform` admin tools with tab completion, relative `~` coordinates, and BlockState support.
+- Diagnostics via `/worldheightlimit debug` comparing the actual loaded world height against the generated datapack.
 
-Separate beta builds are available for Fabric and NeoForge. They have their own version compatibility and installation requirements; check the selected download before installing. Fabric requires Fabric API.
+### Fabric and NeoForge features
 
-[Source code](https://github.com/SORFIN-apple/world-height-limit-plugin)
+- World height expansion for singleplayer worlds and dedicated servers (`config/world-height-limit.json`).
+- Configurable build restrictions above the vanilla height limit on multiplayer servers (singleplayer host and operators bypass automatically; Fabric also supports LuckPerms / Fabric Permissions API).
+- Full `/worldheightlimit` command set for status, debug, worlds, config, reload, and changing target height per dimension.
+
+## Commands and permissions
+
+Primary command: `/worldheightlimit` (aliases: `/highbuildlimit`, `/whl`).
+
+| Command | Permission | Purpose |
+| --- | --- | --- |
+| `/whl help` | - | Show available commands |
+| `/whl status` | `highbuildlimit.status` | Show active height and restriction settings |
+| `/whl debug` | `highbuildlimit.status` | Compare loaded world height against generated datapack |
+| `/whl worlds` | `highbuildlimit.status` | List loaded worlds and their height ranges |
+| `/whl set [all\|overworld\|nether\|end] <maxY> [confirm]` | `highbuildlimit.set` | Change target height (requires `confirm` when lowering) |
+| `/whl reload` | `highbuildlimit.reload` | Reload config and sync datapack files |
+| `/whl fill <x1> <y1> <z1> <x2> <y2> <z2> <block>` | `highbuildlimit.fill` | Fill an area (server plugin) |
+| `/whl platform <radius> <block> [y]` | `highbuildlimit.fill` | Create a platform around the player (server plugin) |
+
+Build permissions (server plugin):
+- `highbuildlimit.bypass` - build up to the configured `target-max-y`.
+- `worldheightlimit.limit.<Y>` - allow building up to `Y`.
+
+## Installation and important notes
+
+1. **Back up your world** before changing its height.
+2. Put the server plugin JAR in `plugins/`, or install the matching Fabric/NeoForge JAR in `mods/`.
+3. Start the server or world once to generate the datapack, then **fully stop and start it again** so Minecraft loads the new world height.
+
+A full restart is also required after changing the target height. Keep the generated datapack installed if you have built above the vanilla limit. Stable vanilla datapacks support heights up to **Y=2031**.
+
+## Server statistics
+
+The server plugin uses bStats for anonymous usage statistics: [view World Height Limit on bStats](https://bstats.org/plugin/bukkit/World%20Height%20Limit/34825). Server owners can disable reporting in `plugins/bStats/config.yml` or by setting `metrics.bstats-plugin-id: 0`.
+
+[Source code on GitHub](https://github.com/SORFIN-apple/world-height-limit-plugin)

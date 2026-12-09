@@ -13,6 +13,8 @@ base {
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
+sourceSets.main.java.srcDirs += ['../shared/core/src/main/java']
+
 neoForge {
     version = project.neo_version
 

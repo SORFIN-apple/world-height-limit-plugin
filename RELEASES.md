@@ -1,24 +1,18 @@
 # World Height Limit Releases
 
-Version folders are organized by Minecraft version family.
+Starting with **v2.0.0**, the server plugin ships as **one universal JAR** covering Bukkit, Spigot, Paper, Purpur, and Folia across Minecraft `1.17` through `26.3`.
 
-## Version families
+## Release Artifacts
 
-- `1.18.x`
-  Supports Paper `1.18` through `1.18.2`.
+- **Server Plugin (`1.17–26.3`)**: `WorldHeightLimit-v2.0.0-Server-1.17-26.3.jar`
+- **Fabric (`1.19.x` – `1.21.11`)**:
+  - `WorldHeightLimit-v2.0.0-Fabric-1.21.x.jar`
+  - `WorldHeightLimit-v2.0.0-Fabric-1.20.5-1.20.6.jar`
+  - `WorldHeightLimit-v2.0.0-Fabric-1.20.0-1.20.4.jar`
+  - `WorldHeightLimit-v2.0.0-Fabric-1.19.x.jar`
+- **NeoForge (`1.20.2` – `1.21.11`)**:
+  - `WorldHeightLimit-v2.0.0-NeoForge-1.21.x.jar`
+  - `WorldHeightLimit-v2.0.0-NeoForge-1.20.5-1.20.6.jar`
+  - `WorldHeightLimit-v2.0.0-NeoForge-1.20.2-1.20.4.jar`
 
-- `1.19.x`
-  Supports Paper `1.19` through `1.19.4`.
-
-- `1.20.x`
-  Supports Paper `1.20.5` through `1.20.6`.
-
-- `1.20.0-1.20.4`
-  Supports Paper `1.20` through `1.20.4` with the older datapack schemas.
-
-- `1.21.x`
-  Main active branch for Paper `1.21` through `1.21.11` and `26.1` through `26.3`.
-
-## Recommendation
-
-Use the release file matching your Minecraft version family.
+Run `./tools/package-release.sh` (Linux/macOS) or `.\tools\package-server-jars.ps1` (Windows) to build and collect release files.

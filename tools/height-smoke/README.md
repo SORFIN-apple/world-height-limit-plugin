@@ -13,7 +13,7 @@ cd tools/height-smoke
 npm ci
 cd ../..
 $env:MC_VERSION = '1.18.2'
-$env:PLUGIN_JAR = (Resolve-Path '1.18.x/project/build/libs/WorldHeightLimit-v1.2.1-Paper-Purpur-1.18.x.jar').Path
+$env:PLUGIN_JAR = (Resolve-Path 'build/libs/WorldHeightLimit-v2.0.0-Server-1.17-26.3.jar').Path
 $env:JAVA_BIN = 'C:\path\to\java17\bin\java.exe'
 node tools/height-smoke/smoke.js
 ```

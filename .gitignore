@@ -30,4 +30,5 @@ error.txt
 
 # OS files
 .DS_Store
+.directory
 Thumbs.db

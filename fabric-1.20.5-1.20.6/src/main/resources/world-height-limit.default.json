@@ -15,5 +15,17 @@
     "enabled": true,
     "minY": 0,
     "logicalHeight": 2032
+  },
+  "restrictions": {
+    "enabled": true,
+    "singleplayerOwnerBypass": true,
+    "bypassPermission": "highbuildlimit.bypass",
+    "overworldVanillaMaxY": 319,
+    "netherVanillaMaxY": 255,
+    "endVanillaMaxY": 255,
+    "blockPlace": true,
+    "blockBreak": true,
+    "buckets": true,
+    "notificationCooldownMillis": 1500
   }
 }

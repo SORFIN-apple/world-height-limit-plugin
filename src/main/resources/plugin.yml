@@ -1,25 +1,29 @@
 name: WorldHeightLimit
 version: ${version}
 main: ru.sorfin.worldheightlimit.WorldHeightLimitPlugin
-api-version: '1.20'
+api-version: '1.17'
 folia-supported: true
-description: Raises the world height limit on Bukkit, Spigot, Paper, Purpur, and Folia 1.21-26.3 with configurable admin-only access.
+description: Raises the world height limit on Bukkit, Spigot, Paper, Purpur, and Folia 1.17-26.3 with configurable player height restrictions.
 author: SORFIN
 commands:
   worldheightlimit:
-    description: Admin command for World Height Limit.
-    usage: /<command> <reload|status|debug|worlds|fill|platform|help>
+    description: Admin and diagnostic command for World Height Limit.
+    usage: /<command> <reload|status|debug|worlds|set|fill|platform|help>
     aliases:
       - highbuildlimit
+      - whl
 permissions:
   highbuildlimit.bypass:
-    description: Allows building above the normal vanilla height limit.
+    description: Allows building above the normal vanilla height limit up to the configured target max Y.
     default: op
   highbuildlimit.reload:
-    description: Allows reloading WorldHeightLimit config.
+    description: Allows reloading WorldHeightLimit config and regenerating datapack files.
     default: op
   highbuildlimit.status:
-    description: Allows viewing WorldHeightLimit status.
+    description: Allows viewing WorldHeightLimit status, debug info, and world heights.
+    default: op
+  highbuildlimit.set:
+    description: Allows changing the configured target max Y via /worldheightlimit set.
     default: op
   highbuildlimit.fill:
     description: Allows using WorldHeightLimit fill and platform commands.

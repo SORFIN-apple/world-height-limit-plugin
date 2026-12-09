@@ -11,7 +11,7 @@
     "homepage": "https://github.com/SORFIN-apple/world-height-limit-plugin",
     "sources": "https://github.com/SORFIN-apple/world-height-limit-plugin"
   },
-  "license": "MIT",
+  "license": "Apache-2.0",
   "environment": "*",
   "entrypoints": {
     "main": [

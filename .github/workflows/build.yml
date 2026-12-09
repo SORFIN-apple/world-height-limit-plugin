@@ -8,55 +8,76 @@ on:
   pull_request:
 
 jobs:
-  build:
+  server-plugin:
+    name: Server plugin (1.17-26.3) & core tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run tests and build universal server JAR
+        run: chmod +x gradlew && ./gradlew test build --no-daemon
+
+      - name: Upload server plugin JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-height-limit-server
+          path: build/libs/*.jar
+          if-no-files-found: error
+
+  mods:
+    name: Mod (${{ matrix.name }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: modern
-            path: .
-            java: "21"
-          - name: 1.17.x
-            path: 1.17.x/project
-            java: "21"
-          - name: 1.18.x
-            path: 1.18.x/project
-            java: "21"
-          - name: 1.19.x
-            path: 1.19.x/project
-            java: "21"
-          - name: 1.20.0-1.20.4
-            path: 1.20.0-1.20.4/project
-            java: "21"
-          - name: 1.20.5-1.20.6
-            path: 1.20.x/project
-            java: "21"
+          - name: fabric-1.21.x
+            path: fabric
+          - name: fabric-1.20.5-1.20.6
+            path: fabric-1.20.5-1.20.6
+          - name: fabric-1.20.0-1.20.4
+            path: fabric-1.20.0-1.20.4
+          - name: fabric-1.19.x
+            path: fabric-1.19.x
+          - name: neoforge-1.21.x
+            path: neoforge
+          - name: neoforge-1.20.5-1.20.6
+            path: neoforge-1.20.5-1.20.6
+          - name: neoforge-1.20.2-1.20.4
+            path: neoforge-1.20.2-1.20.4
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Java
+      - name: Set up Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: ${{ matrix.java }}
+          java-version: "21"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Make Gradle wrapper executable
-        run: chmod +x gradlew
+      - name: Build mod
+        run: chmod +x gradlew && ./gradlew build --no-daemon
         working-directory: ${{ matrix.path }}
 
-      - name: Build plugin
-        run: ./gradlew build --no-daemon
-        working-directory: ${{ matrix.path }}
-
-      - name: Upload jar artifact
+      - name: Upload mod JAR
         uses: actions/upload-artifact@v4
         with:
           name: world-height-limit-${{ matrix.name }}
-          path: ${{ matrix.path }}/build/libs/*.jar
+          path: |
+            ${{ matrix.path }}/build/libs/*.jar
+            !${{ matrix.path }}/build/libs/*-sources.jar
           if-no-files-found: error
