@@ -19,7 +19,7 @@ const repo = path.resolve(__dirname, '../..')
 const mcVersion = process.env.MC_VERSION || '1.21.11'
 const botVersion = process.env.BOT_VERSION || mcVersion
 const java = process.env.JAVA_BIN || 'java'
-const pluginJar = path.resolve(process.env.PLUGIN_JAR || path.join(repo, 'build/libs/WorldHeightLimit-v1.2.1-Paper-Purpur-Folia-1.21-26.3.jar'))
+const pluginJar = path.resolve(process.env.PLUGIN_JAR || path.join(repo, 'build/libs/WorldHeightLimit-v2.0.1-Server-1.17-26.3.jar'))
 const customServerJar = process.env.SERVER_JAR ? path.resolve(process.env.SERVER_JAR) : null
 const observerJar = process.env.OBSERVER_JAR ? path.resolve(process.env.OBSERVER_JAR) : null
 const vanillaServerJar = process.env.VANILLA_SERVER_JAR ? path.resolve(process.env.VANILLA_SERVER_JAR) : null
@@ -255,6 +255,49 @@ async function checkSleepSkipsNight(server, port) {
   }
 }
 
+async function checkBedExplodesInDimension(server, port, dimension, username) {
+  const bot = await connectBot(username, port)
+  const key = `bedExplode_${dimension.replace('minecraft:', '')}`
+  const diagnostic = { dimension, messages: [] }
+  report.checks[`${key}Diagnostic`] = diagnostic
+  bot.on('messagestr', message => diagnostic.messages.push(message))
+  try {
+    server.send(`op ${username}`)
+    server.send(`gamemode creative ${username}`)
+    server.send(`execute in ${dimension} run forceload add 10 10`)
+    await delay(1000)
+    server.send(`execute in ${dimension} run fill 8 79 7 12 83 13 minecraft:air`)
+    server.send(`execute in ${dimension} run fill 8 79 7 12 79 13 minecraft:stone`)
+    server.send(`execute in ${dimension} run setblock 10 79 10 minecraft:dirt`)
+    server.send(`execute in ${dimension} run setblock 10 79 11 minecraft:dirt`)
+    server.send(`execute in ${dimension} run setblock 10 80 10 minecraft:white_bed[facing=south,part=foot]`)
+    server.send(`execute in ${dimension} run setblock 10 80 11 minecraft:white_bed[facing=south,part=head]`)
+    server.send(`execute in ${dimension} run tp ${username} 10.5 80 8.5`)
+    await waitFor(
+      () => Math.abs(bot.entity.position.x - 10.5) < 1.5 && Math.abs(bot.entity.position.y - 80) < 2 && Math.abs(bot.entity.position.z - 8.5) < 1.5,
+      `${username} teleported to ${dimension}`,
+      15_000
+    )
+    const bed = await waitFor(() => {
+      const block = bot.blockAt(new Vec3(10, 80, 10))
+      return block?.name === 'white_bed' ? block : null
+    }, `bed visible in ${dimension}`, 15_000)
+    await delay(500)
+    diagnostic.position = bot.entity.position.toString()
+    bot.activateBlock(bed)
+    await delay(1500)
+    const bedGoneMarker = `${key.toUpperCase()}_BED_GONE`
+    const craterMarker = `${key.toUpperCase()}_CRATER_CONFIRMED`
+    server.send(`execute in ${dimension} unless block 10 80 10 minecraft:white_bed run say ${bedGoneMarker}`)
+    server.send(`execute in ${dimension} unless block 10 79 10 minecraft:dirt run say ${craterMarker}`)
+    await waitFor(() => server.contains(bedGoneMarker), `bed destroyed in ${dimension}`, 10_000)
+    await waitFor(() => server.contains(craterMarker), `bed explosion crater in ${dimension}`, 10_000)
+    return { result: 'PASS', dimension }
+  } finally {
+    bot.quit()
+  }
+}
+
 async function main() {
   await fsp.mkdir(lab, { recursive: true })
   await fsp.mkdir(versionRoot, { recursive: true })
@@ -320,6 +363,10 @@ async function main() {
     report.checks.deniedPlacement = await placeAsPlayer(second, port, 'HeightNoPerm', 3, false)
     if (process.env.SLEEP_PROBE === '1') {
       report.checks.sleepSkipsNight = await checkSleepSkipsNight(second, port)
+    }
+    if (process.env.BED_EXPLODE_PROBE === '1') {
+      report.checks.netherBedExplodes = await checkBedExplodesInDimension(second, port, 'minecraft:the_nether', 'BedNetherProbe')
+      report.checks.endBedExplodes = await checkBedExplodesInDimension(second, port, 'minecraft:the_end', 'BedEndProbe')
     }
   } finally { await second.stop() }
 

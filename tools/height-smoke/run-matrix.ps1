@@ -22,7 +22,7 @@ $runtimes = @{
 }
 
 function Get-TestProfile([string] $Version) {
-    $universalJar = 'build/libs/WorldHeightLimit-v2.0.0-Server-1.17-26.3.jar'
+    $universalJar = 'build/libs/WorldHeightLimit-v2.0.1-Server-1.17-26.3.jar'
     if ($Version -match '^1\.17(?:\.|$)') {
         return @{ Jar = $universalJar; Java = '16'; Bot = $Version }
     }
