@@ -2,7 +2,8 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="2.0.0"
+VERSION="2.0.1"
+MOD_VERSION="2.0.0"
 BSTATS_ID="${BSTATS_PLUGIN_ID:-34825}"
 OUT_DIR="${REPO_ROOT}/release-v${VERSION}"
 
@@ -26,7 +27,7 @@ MOD_DIRS=(
 for dir in "${MOD_DIRS[@]}"; do
   echo "=== Building ${dir} ==="
   (cd "${REPO_ROOT}/${dir}" && chmod +x gradlew && ./gradlew build --no-daemon)
-  for jar in "${REPO_ROOT}/${dir}"/build/libs/WorldHeightLimit-v"${VERSION}"-*.jar; do
+  for jar in "${REPO_ROOT}/${dir}"/build/libs/WorldHeightLimit-v"${MOD_VERSION}"-*.jar; do
     [[ "${jar}" == *-sources.jar ]] && continue
     cp "${jar}" "${OUT_DIR}/"
   done

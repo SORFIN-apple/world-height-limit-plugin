@@ -9,7 +9,8 @@ if ($SkipBuild -and $PSBoundParameters.ContainsKey('BStatsPluginId')) {
 }
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$version = '2.0.0'
+$version = '2.0.1'
+$modVersion = '2.0.0'
 $release = Join-Path $repo "release-v$version"
 
 if (-not $SkipBuild) {
@@ -52,7 +53,7 @@ foreach ($mod in $modProjects) {
             Pop-Location
         }
     }
-    Get-ChildItem -LiteralPath (Join-Path $project 'build/libs') -File -Filter "WorldHeightLimit-v$version-*.jar" |
+    Get-ChildItem -LiteralPath (Join-Path $project 'build/libs') -File -Filter "WorldHeightLimit-v$modVersion-*.jar" |
         Where-Object { $_.Name -notlike '*-sources.jar' } |
         ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $release }
 }

@@ -3,26 +3,26 @@ package ru.sorfin.worldheightlimit.core;
 import java.util.Locale;
 
 public enum CompatibilityProfile {
-    V1_17_TO_1_17_1("1.17-1.17.1", "1.17.0", "1.17.1", 7, PackFormatStyle.LEGACY, false, false, false, false, false),
-    V1_18_TO_1_18_1("1.18-1.18.1", "1.18.0", "1.18.1", 8, PackFormatStyle.LEGACY, false, false, false, false, false),
-    V1_18_2("1.18.2", "1.18.2", "1.18.2", 9, PackFormatStyle.LEGACY, true, false, false, false, false),
-    V1_19_TO_1_19_3("1.19-1.19.3", "1.19.0", "1.19.3", 10, PackFormatStyle.LEGACY, true, false, false, false, false),
-    V1_19_4("1.19.4", "1.19.4", "1.19.4", 12, PackFormatStyle.LEGACY, true, false, false, false, false),
-    V1_20_TO_1_20_1("1.20-1.20.1", "1.20.0", "1.20.1", 15, PackFormatStyle.LEGACY, true, false, false, false, false),
-    V1_20_2("1.20.2", "1.20.2", "1.20.2", 18, PackFormatStyle.LEGACY, true, false, false, false, false),
-    V1_20_3_TO_1_20_4("1.20.3-1.20.4", "1.20.3", "1.20.4", 26, PackFormatStyle.LEGACY, true, false, false, false, false),
-    V1_20_5_TO_1_20_6("1.20.5-1.20.6", "1.20.5", "1.20.6", 41, PackFormatStyle.LEGACY, true, true, false, false, false),
-    V1_21_TO_1_21_1("1.21-1.21.1", "1.21.0", "1.21.1", 48, PackFormatStyle.LEGACY, true, true, false, false, false),
-    V1_21_2_TO_1_21_3("1.21.2-1.21.3", "1.21.2", "1.21.3", 57, PackFormatStyle.LEGACY, true, true, false, false, false),
-    V1_21_4("1.21.4", "1.21.4", "1.21.4", 61, PackFormatStyle.LEGACY, true, true, false, false, false),
-    V1_21_5("1.21.5", "1.21.5", "1.21.5", 71, PackFormatStyle.LEGACY, true, true, false, false, false),
-    V1_21_6("1.21.6", "1.21.6", "1.21.6", 80, PackFormatStyle.LEGACY, true, true, false, false, false),
-    V1_21_7_TO_1_21_8("1.21.7-1.21.8", "1.21.7", "1.21.8", 81, PackFormatStyle.LEGACY, true, true, false, false, false),
-    V1_21_9_TO_1_21_10("1.21.9-1.21.10", "1.21.9", "1.21.10", 88, PackFormatStyle.MIN_MAX_INT, true, true, true, false, false),
-    V1_21_11("1.21.11", "1.21.11", "1.21.11", 94, PackFormatStyle.MIN_MINOR_ARRAY, true, true, false, true, false),
-    V26_1("26.1-26.1.2", "26.1.0", "26.1.2", 101, PackFormatStyle.MIN_MINOR_ARRAY, true, true, false, true, true),
-    V26_2("26.2", "26.2.0", "26.2.0", 107, PackFormatStyle.MIN_MINOR_ARRAY, true, true, false, true, true),
-    V26_3("26.3", "26.3.0", "26.3.0", 121, PackFormatStyle.MIN_MAX_INT, true, true, false, true, true);
+    V1_17_TO_1_17_1("1.17-1.17.1", "1.17.0", "1.17.1", 7, PackFormatStyle.LEGACY, false, false, false, false, false, false),
+    V1_18_TO_1_18_1("1.18-1.18.1", "1.18.0", "1.18.1", 8, PackFormatStyle.LEGACY, false, false, false, false, false, false),
+    V1_18_2("1.18.2", "1.18.2", "1.18.2", 9, PackFormatStyle.LEGACY, true, false, false, false, false, false),
+    V1_19_TO_1_19_3("1.19-1.19.3", "1.19.0", "1.19.3", 10, PackFormatStyle.LEGACY, true, false, false, false, false, false),
+    V1_19_4("1.19.4", "1.19.4", "1.19.4", 12, PackFormatStyle.LEGACY, true, false, false, false, false, false),
+    V1_20_TO_1_20_1("1.20-1.20.1", "1.20.0", "1.20.1", 15, PackFormatStyle.LEGACY, true, false, false, false, false, false),
+    V1_20_2("1.20.2", "1.20.2", "1.20.2", 18, PackFormatStyle.LEGACY, true, false, false, false, false, false),
+    V1_20_3_TO_1_20_4("1.20.3-1.20.4", "1.20.3", "1.20.4", 26, PackFormatStyle.LEGACY, true, false, false, false, false, false),
+    V1_20_5_TO_1_20_6("1.20.5-1.20.6", "1.20.5", "1.20.6", 41, PackFormatStyle.LEGACY, true, true, false, false, false, false),
+    V1_21_TO_1_21_1("1.21-1.21.1", "1.21.0", "1.21.1", 48, PackFormatStyle.LEGACY, true, true, false, false, false, false),
+    V1_21_2_TO_1_21_3("1.21.2-1.21.3", "1.21.2", "1.21.3", 57, PackFormatStyle.LEGACY, true, true, false, false, false, false),
+    V1_21_4("1.21.4", "1.21.4", "1.21.4", 61, PackFormatStyle.LEGACY, true, true, false, false, false, false),
+    V1_21_5("1.21.5", "1.21.5", "1.21.5", 71, PackFormatStyle.LEGACY, true, true, false, false, false, false),
+    V1_21_6("1.21.6", "1.21.6", "1.21.6", 80, PackFormatStyle.LEGACY, true, true, false, false, false, false),
+    V1_21_7_TO_1_21_8("1.21.7-1.21.8", "1.21.7", "1.21.8", 81, PackFormatStyle.LEGACY, true, true, false, false, false, false),
+    V1_21_9_TO_1_21_10("1.21.9-1.21.10", "1.21.9", "1.21.10", 88, PackFormatStyle.MIN_MAX_INT, true, true, true, false, false, false),
+    V1_21_11("1.21.11", "1.21.11", "1.21.11", 94, PackFormatStyle.MIN_MINOR_ARRAY, true, true, false, true, false, false),
+    V26_1("26.1-26.1.2", "26.1.0", "26.1.2", 101, PackFormatStyle.MIN_MINOR_ARRAY, true, true, false, true, true, false),
+    V26_2("26.2", "26.2.0", "26.2.0", 107, PackFormatStyle.MIN_MINOR_ARRAY, true, true, false, true, true, false),
+    V26_3("26.3", "26.3.0", "26.3.0", 121, PackFormatStyle.MIN_MAX_INT, true, true, false, true, true, true);
 
     public enum PackFormatStyle {
         LEGACY,
@@ -40,6 +40,7 @@ public enum CompatibilityProfile {
     private final boolean legacyCloudHeightField;
     private final boolean modernDimensionSchema;
     private final boolean mc26Fields;
+    private final boolean mc263Fields;
 
     CompatibilityProfile(
         String displayName,
@@ -51,7 +52,8 @@ public enum CompatibilityProfile {
         boolean flatUniformMonsterLight,
         boolean legacyCloudHeightField,
         boolean modernDimensionSchema,
-        boolean mc26Fields
+        boolean mc26Fields,
+        boolean mc263Fields
     ) {
         this.displayName = displayName;
         this.minVersion = McVersion.parse(minVersion);
@@ -63,6 +65,7 @@ public enum CompatibilityProfile {
         this.legacyCloudHeightField = legacyCloudHeightField;
         this.modernDimensionSchema = modernDimensionSchema;
         this.mc26Fields = mc26Fields;
+        this.mc263Fields = mc263Fields;
     }
 
     public static CompatibilityProfile detect(String versionText) {
@@ -138,6 +141,19 @@ public enum CompatibilityProfile {
             ? "192.33"
             : String.format(Locale.US, "%.2f", settings.cloudHeight());
         if (modernDimensionSchema) {
+            String strawBedRuleBlock = mc263Fields
+                ? """
+                        "minecraft:gameplay/straw_bed_rule": {
+                          "can_set_spawn": "never",
+                          "can_sleep": "when_dark",
+                          "destroy_on_leave": true,
+                          "error_message": {
+                            "translate": "block.minecraft.bed.no_sleep"
+                          }
+                        },
+                    """
+                : "";
+            String ambientLightColorLine = mc26Fields ? "    \"minecraft:visual/ambient_light_color\": \"#0a0a0a\",\n" : "";
             String defaultClockLine = mc26Fields ? "  \"default_clock\": \"minecraft:overworld\",\n" : "";
             String dragonFightLine = mc26Fields ? "  \"has_ender_dragon_fight\": false,\n" : "";
             return """
@@ -173,13 +189,13 @@ public enum CompatibilityProfile {
                     },
                     "minecraft:gameplay/nether_portal_spawns_piglin": true,
                     "minecraft:gameplay/respawn_anchor_works": false,
-                    "minecraft:visual/cloud_color": "#ccffffff",
+                %s%s    "minecraft:visual/cloud_color": "#ccffffff",
                     "minecraft:visual/cloud_height": %s,
                     "minecraft:visual/fog_color": "#c0d8ff",
                     "minecraft:visual/sky_color": "#78a7ff"
                   },
-                %s  "coordinate_scale": 1.0,
-                  "has_ceiling": false,
+                  "coordinate_scale": 1.0,
+                %s  "has_ceiling": false,
                 %s  "has_skylight": true,
                   "height": %d,
                   "infiniburn": "#minecraft:infiniburn_overworld",
@@ -194,6 +210,8 @@ public enum CompatibilityProfile {
                   "timelines": "#minecraft:in_overworld"
                 }
                 """.formatted(
+                strawBedRuleBlock,
+                ambientLightColorLine,
                 cloudHeight,
                 defaultClockLine,
                 dragonFightLine,
@@ -240,6 +258,18 @@ public enum CompatibilityProfile {
 
     public String buildNetherJson(DimensionSpec settings) {
         if (modernDimensionSchema) {
+            // Minecraft 26.3 renamed bed_rule.explodes to destroy_on_use and added straw_bed_rule.
+            String bedExplodeField = mc263Fields ? "destroy_on_use" : "explodes";
+            String strawBedRuleBlock = mc263Fields
+                ? """
+                        "minecraft:gameplay/straw_bed_rule": {
+                          "can_set_spawn": "never",
+                          "can_sleep": "never",
+                          "destroy_on_use": true
+                        },
+                    """
+                : "";
+            String ambientLightColorLine = mc26Fields ? "    \"minecraft:visual/ambient_light_color\": \"#302821\",\n" : "";
             String dragonFightLine = mc26Fields ? "  \"has_ender_dragon_fight\": false,\n" : "";
             return """
                 {
@@ -248,7 +278,7 @@ public enum CompatibilityProfile {
                     "minecraft:gameplay/bed_rule": {
                       "can_set_spawn": "never",
                       "can_sleep": "never",
-                      "explodes": true
+                      "%s": true
                     },
                     "minecraft:gameplay/can_start_raid": false,
                     "minecraft:gameplay/fast_lava": true,
@@ -256,8 +286,8 @@ public enum CompatibilityProfile {
                     "minecraft:gameplay/respawn_anchor_works": true,
                     "minecraft:gameplay/sky_light_level": 4.0,
                     "minecraft:gameplay/snow_golem_melts": true,
-                    "minecraft:gameplay/water_evaporates": true,
-                    "minecraft:visual/default_dripstone_particle": {
+                %s    "minecraft:gameplay/water_evaporates": true,
+                %s    "minecraft:visual/default_dripstone_particle": {
                       "type": "minecraft:dripping_dripstone_lava"
                     },
                     "minecraft:visual/fog_end_distance": 96.0,
@@ -279,7 +309,15 @@ public enum CompatibilityProfile {
                   "skybox": "none",
                   "timelines": "#minecraft:in_nether"
                 }
-                """.formatted(dragonFightLine, settings.height(), settings.logicalHeight(), settings.minY());
+                """.formatted(
+                bedExplodeField,
+                strawBedRuleBlock,
+                ambientLightColorLine,
+                dragonFightLine,
+                settings.height(),
+                settings.logicalHeight(),
+                settings.minY()
+            );
         }
         return """
             {
@@ -307,6 +345,19 @@ public enum CompatibilityProfile {
 
     public String buildEndJson(DimensionSpec settings) {
         if (modernDimensionSchema) {
+            String bedExplodeField = mc263Fields ? "destroy_on_use" : "explodes";
+            String strawBedRuleBlock = mc263Fields
+                ? """
+                        "minecraft:gameplay/straw_bed_rule": {
+                          "can_set_spawn": "never",
+                          "can_sleep": "never",
+                          "destroy_on_use": true
+                        },
+                    """
+                : "";
+            String ambientLightColorLine = mc26Fields ? "    \"minecraft:visual/ambient_light_color\": \"#3f473f\",\n" : "";
+            String skyLightColor = mc26Fields ? "#ac60cd" : "#e580ff";
+            String defaultClockLine = mc26Fields ? "  \"default_clock\": \"minecraft:the_end\",\n" : "";
             String dragonFightLine = mc26Fields ? "  \"has_ender_dragon_fight\": true,\n" : "";
             return """
                 {
@@ -331,16 +382,16 @@ public enum CompatibilityProfile {
                     "minecraft:gameplay/bed_rule": {
                       "can_set_spawn": "never",
                       "can_sleep": "never",
-                      "explodes": true
+                      "%s": true
                     },
                     "minecraft:gameplay/respawn_anchor_works": false,
-                    "minecraft:visual/fog_color": "#181318",
+                %s%s    "minecraft:visual/fog_color": "#181318",
                     "minecraft:visual/sky_color": "#000000",
-                    "minecraft:visual/sky_light_color": "#e580ff",
+                    "minecraft:visual/sky_light_color": "%s",
                     "minecraft:visual/sky_light_factor": 0.0
                   },
                   "coordinate_scale": 1.0,
-                  "has_ceiling": false,
+                %s  "has_ceiling": false,
                 %s  "has_fixed_time": true,
                   "has_skylight": true,
                   "height": %d,
@@ -352,7 +403,17 @@ public enum CompatibilityProfile {
                   "skybox": "end",
                   "timelines": "#minecraft:in_end"
                 }
-                """.formatted(dragonFightLine, settings.height(), settings.logicalHeight(), settings.minY());
+                """.formatted(
+                bedExplodeField,
+                strawBedRuleBlock,
+                ambientLightColorLine,
+                skyLightColor,
+                defaultClockLine,
+                dragonFightLine,
+                settings.height(),
+                settings.logicalHeight(),
+                settings.minY()
+            );
         }
         return """
             {

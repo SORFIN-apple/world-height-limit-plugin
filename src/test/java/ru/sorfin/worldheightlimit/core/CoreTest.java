@@ -68,12 +68,56 @@ class CoreTest {
                 assertEquals(257, owJson.get("cloud_height").getAsInt());
             }
 
-            // 26.x must include default_clock and has_ender_dragon_fight
+            // 26.x must include default_clock, has_ender_dragon_fight, ambient_light_color, and End sky_light_color
             if (profile == CompatibilityProfile.V26_1 || profile == CompatibilityProfile.V26_2 || profile == CompatibilityProfile.V26_3) {
                 assertEquals("minecraft:overworld", owJson.get("default_clock").getAsString());
+                assertEquals("minecraft:the_end", endJson.get("default_clock").getAsString());
                 assertFalse(owJson.get("has_ender_dragon_fight").getAsBoolean());
                 assertFalse(netherJson.get("has_ender_dragon_fight").getAsBoolean());
                 assertTrue(endJson.get("has_ender_dragon_fight").getAsBoolean());
+
+                JsonObject owAttrs = owJson.getAsJsonObject("attributes");
+                JsonObject netherAttrs = netherJson.getAsJsonObject("attributes");
+                JsonObject endAttrs = endJson.getAsJsonObject("attributes");
+
+                assertEquals("#0a0a0a", owAttrs.get("minecraft:visual/ambient_light_color").getAsString());
+                assertEquals("#302821", netherAttrs.get("minecraft:visual/ambient_light_color").getAsString());
+                assertEquals("#3f473f", endAttrs.get("minecraft:visual/ambient_light_color").getAsString());
+                assertEquals("#ac60cd", endAttrs.get("minecraft:visual/sky_light_color").getAsString());
+
+                JsonObject netherBed = netherAttrs.getAsJsonObject("minecraft:gameplay/bed_rule");
+                JsonObject endBed = endAttrs.getAsJsonObject("minecraft:gameplay/bed_rule");
+                if (profile == CompatibilityProfile.V26_3) {
+                    assertTrue(netherBed.get("destroy_on_use").getAsBoolean());
+                    assertFalse(netherBed.has("explodes"));
+                    assertTrue(endBed.get("destroy_on_use").getAsBoolean());
+                    assertFalse(endBed.has("explodes"));
+
+                    JsonObject owStraw = owAttrs.getAsJsonObject("minecraft:gameplay/straw_bed_rule");
+                    assertEquals("never", owStraw.get("can_set_spawn").getAsString());
+                    assertEquals("when_dark", owStraw.get("can_sleep").getAsString());
+                    assertTrue(owStraw.get("destroy_on_leave").getAsBoolean());
+                    assertEquals("block.minecraft.bed.no_sleep", owStraw.getAsJsonObject("error_message").get("translate").getAsString());
+
+                    JsonObject netherStraw = netherAttrs.getAsJsonObject("minecraft:gameplay/straw_bed_rule");
+                    assertTrue(netherStraw.get("destroy_on_use").getAsBoolean());
+                    JsonObject endStraw = endAttrs.getAsJsonObject("minecraft:gameplay/straw_bed_rule");
+                    assertTrue(endStraw.get("destroy_on_use").getAsBoolean());
+                } else {
+                    assertTrue(netherBed.get("explodes").getAsBoolean());
+                    assertFalse(netherBed.has("destroy_on_use"));
+                    assertTrue(endBed.get("explodes").getAsBoolean());
+                    assertFalse(endBed.has("destroy_on_use"));
+                    assertFalse(owAttrs.has("minecraft:gameplay/straw_bed_rule"));
+                    assertFalse(netherAttrs.has("minecraft:gameplay/straw_bed_rule"));
+                    assertFalse(endAttrs.has("minecraft:gameplay/straw_bed_rule"));
+                }
+            } else if (profile == CompatibilityProfile.V1_21_11) {
+                JsonObject endAttrs = endJson.getAsJsonObject("attributes");
+                assertEquals("#e580ff", endAttrs.get("minecraft:visual/sky_light_color").getAsString());
+                assertTrue(netherJson.getAsJsonObject("attributes").getAsJsonObject("minecraft:gameplay/bed_rule").get("explodes").getAsBoolean());
+                assertTrue(endAttrs.getAsJsonObject("minecraft:gameplay/bed_rule").get("explodes").getAsBoolean());
+                assertFalse(endJson.has("default_clock"));
             }
 
             // monster_spawn_light_level schema check

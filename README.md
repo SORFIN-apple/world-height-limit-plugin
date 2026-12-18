@@ -22,7 +22,7 @@ Source repository for World Height Limit, a Minecraft plugin and mod that raises
 
 | Platform | Minecraft versions | Release file |
 | --- | --- | --- |
-| Bukkit / Spigot / Paper / Purpur / Folia | `1.17` - `26.3` | `WorldHeightLimit-v2.0.0-Server-1.17-26.3.jar` |
+| Bukkit / Spigot / Paper / Purpur / Folia | `1.17` - `26.3` | `WorldHeightLimit-v2.0.1-Server-1.17-26.3.jar` |
 | Fabric | `1.19.x`, `1.20-1.20.4`, `1.20.5-1.20.6`, `1.21-1.21.11` | `WorldHeightLimit-v2.0.0-Fabric-<range>.jar` |
 | NeoForge | `1.20.2-1.20.4`, `1.20.5-1.20.6`, `1.21-1.21.11` | `WorldHeightLimit-v2.0.0-NeoForge-<range>.jar` |
 
