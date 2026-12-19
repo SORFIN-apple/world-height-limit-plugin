@@ -113,17 +113,6 @@ public final class HeightLimitMath {
         return highest;
     }
 
-    public static long fillVolume(int x1, int y1, int z1, int x2, int y2, int z2) {
-        long dx = Math.abs((long) x2 - (long) x1) + 1L;
-        long dy = Math.abs((long) y2 - (long) y1) + 1L;
-        long dz = Math.abs((long) z2 - (long) z1) + 1L;
-        try {
-            return Math.multiplyExact(Math.multiplyExact(dx, dy), dz);
-        } catch (ArithmeticException ex) {
-            return Long.MAX_VALUE;
-        }
-    }
-
     public static String formatMiniTags(String message) {
         if (message == null || message.isEmpty()) {
             return "";

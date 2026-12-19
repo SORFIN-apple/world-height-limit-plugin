@@ -8,7 +8,7 @@ author: SORFIN
 commands:
   worldheightlimit:
     description: Admin and diagnostic command for World Height Limit.
-    usage: /<command> <reload|status|debug|worlds|set|fill|platform|help>
+    usage: /<command> <reload|status|debug|worlds|set|relight|help>
     aliases:
       - highbuildlimit
       - whl
@@ -25,6 +25,6 @@ permissions:
   highbuildlimit.set:
     description: Allows changing the configured target max Y via /worldheightlimit set.
     default: op
-  highbuildlimit.fill:
-    description: Allows using WorldHeightLimit fill and platform commands.
+  highbuildlimit.relight:
+    description: Allows safely recalculating lighting for currently loaded chunks only via /worldheightlimit relight.
     default: op

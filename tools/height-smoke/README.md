@@ -13,7 +13,7 @@ cd tools/height-smoke
 npm ci
 cd ../..
 $env:MC_VERSION = '1.18.2'
-$env:PLUGIN_JAR = (Resolve-Path 'build/libs/WorldHeightLimit-v2.0.1-Server-1.17-26.3.jar').Path
+$env:PLUGIN_JAR = (Resolve-Path 'build/libs/WorldHeightLimit-v2.0.2-Server-1.17-26.3.jar').Path
 $env:JAVA_BIN = 'C:\path\to\java17\bin\java.exe'
 node tools/height-smoke/smoke.js
 ```
@@ -37,6 +37,10 @@ Optional environment variables:
 The test world is disposable. Do not point `SMOKE_ROOT` at an existing Minecraft save.
 
 Set `SLEEP_PROBE=1` to place a bed, set night, sleep with a real client and verify that the Overworld clock advances to morning. This checks the `default_clock` field required by Minecraft 26.1 and newer. The 26.2 checks passed on Paper and Purpur; the Purpur run used `SERVER_JAR` and the packaged 1.2.1 JAR.
+
+## Existing-world lighting & recovery smoke test
+
+`lighting-smoke.js` verifies existing and newly generated chunks across all three dimensions (Overworld, Nether, End), in-memory `DimensionType` attributes (`ambient_light_color`, `default_clock`, `bed_rule`, `straw_bed_rule`), real client light values via Mineflayer, optional upgrade from an older `OLD_PLUGIN_JAR` (such as `2.0.0`), and zero-data-loss recovery of corrupted pitch-black `.mca` chunks via `/whl relight`. It uses `HeightSmokeObserver.jar` compiled from `BlockObserver.java` and `observer-plugin.yml` (which also hosts test-only `/heightprobe fill` and `/heightprobe platform` helpers).
 
 ## Version matrix
 

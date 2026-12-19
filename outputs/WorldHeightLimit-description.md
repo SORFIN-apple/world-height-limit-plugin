@@ -25,8 +25,8 @@ The project includes **one universal server plugin JAR** for **Bukkit, Spigot, P
 - Separate controls for block placing (including doors and beds), block breaking, buckets, pistons, dispensers, and plant/tree growth.
 - Optional per-world overrides (`world-overrides`) for custom worlds.
 - Configurable permissions, denial messages, and notification modes (`CHAT`, `ACTION_BAR`, `TITLE`, `BOTH`, `OFF`).
-- Folia-safe `/fill` and `/platform` admin tools with tab completion, relative `~` coordinates, and BlockState support.
-- Diagnostics via `/worldheightlimit debug` comparing the actual loaded world height against the generated datapack.
+- Safe non-destructive `/worldheightlimit relight [radius|all|<world>]` command on Paper/Purpur `1.21+` to recalculate lighting for **currently loaded chunks only** (including `all` — unloaded chunks are skipped) without losing blocks.
+- Diagnostics via `/worldheightlimit debug` comparing the actual loaded world height and lighting attributes against the generated datapack.
 
 ### Fabric and NeoForge features
 
@@ -42,12 +42,11 @@ Primary command: `/worldheightlimit` (aliases: `/highbuildlimit`, `/whl`).
 | --- | --- | --- |
 | `/whl help` | - | Show available commands |
 | `/whl status` | `highbuildlimit.status` | Show active height and restriction settings |
-| `/whl debug` | `highbuildlimit.status` | Compare loaded world height against generated datapack |
+| `/whl debug [world]` | `highbuildlimit.status` | Compare loaded world height and lighting against generated datapack |
 | `/whl worlds` | `highbuildlimit.status` | List loaded worlds and their height ranges |
 | `/whl set [all\|overworld\|nether\|end] <maxY> [confirm]` | `highbuildlimit.set` | Change target height (requires `confirm` when lowering) |
+| `/whl relight [radius\|all\|<world>]` | `highbuildlimit.relight` | Safely recalculate lighting for **currently loaded chunks only** (`all` = loaded chunks across loaded worlds; server plugin) |
 | `/whl reload` | `highbuildlimit.reload` | Reload config and sync datapack files |
-| `/whl fill <x1> <y1> <z1> <x2> <y2> <z2> <block>` | `highbuildlimit.fill` | Fill an area (server plugin) |
-| `/whl platform <radius> <block> [y]` | `highbuildlimit.fill` | Create a platform around the player (server plugin) |
 
 Build permissions (server plugin):
 - `highbuildlimit.bypass` - build up to the configured `target-max-y`.

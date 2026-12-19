@@ -2,10 +2,14 @@ package ru.sorfin.worldheightlimit.core;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-
+import java.nio.file.StandardCopyOption;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 public final class DatapackWriter {
 
@@ -21,6 +25,10 @@ public final class DatapackWriter {
         DimensionSpec end
     ) throws IOException {
         Path packRoot = saveRoot.resolve("datapacks").resolve(packName);
+        if (!overworld.enabled() && !nether.enabled() && !end.enabled()) {
+            return deleteDirectoryIfExists(packRoot);
+        }
+
         Path dimensionRoot = packRoot.resolve("data").resolve("minecraft").resolve("dimension_type");
 
         boolean changed = false;
@@ -39,12 +47,42 @@ public final class DatapackWriter {
     }
 
     private static boolean writeIfChanged(Path path, String content) throws IOException {
-        Files.createDirectories(path.getParent());
-        String existing = Files.exists(path) ? Files.readString(path, StandardCharsets.UTF_8) : null;
-        if (content.equals(existing)) {
+        Path parent = path.getParent();
+        Files.createDirectories(parent);
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        if (Files.exists(path) && Arrays.equals(Files.readAllBytes(path), bytes)) {
             return false;
         }
-        Files.writeString(path, content, StandardCharsets.UTF_8);
+        Path tmp = Files.createTempFile(parent, "." + path.getFileName() + "-", ".tmp");
+        boolean moved = false;
+        try {
+            Files.write(tmp, bytes);
+            try {
+                Files.move(tmp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException | UnsupportedOperationException ex) {
+                Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING);
+            }
+            moved = true;
+        } finally {
+            if (!moved) {
+                try {
+                    Files.deleteIfExists(tmp);
+                } catch (IOException ignored) {
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean deleteDirectoryIfExists(Path dir) throws IOException {
+        if (!Files.exists(dir)) {
+            return false;
+        }
+        try (Stream<Path> walk = Files.walk(dir)) {
+            for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(p);
+            }
+        }
         return true;
     }
 }

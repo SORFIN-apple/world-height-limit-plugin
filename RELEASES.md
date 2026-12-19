@@ -4,7 +4,7 @@ Starting with **v2.0.0**, the server plugin ships as **one universal JAR** cover
 
 ## Release Artifacts
 
-- **Server Plugin (`1.17–26.3`)**: `WorldHeightLimit-v2.0.1-Server-1.17-26.3.jar`
+- **Server Plugin (`1.17–26.3`)**: `WorldHeightLimit-v2.0.2-Server-1.17-26.3.jar`
 - **Fabric (`1.19.x` – `1.21.11`)**:
   - `WorldHeightLimit-v2.0.0-Fabric-1.21.x.jar`
   - `WorldHeightLimit-v2.0.0-Fabric-1.20.5-1.20.6.jar`

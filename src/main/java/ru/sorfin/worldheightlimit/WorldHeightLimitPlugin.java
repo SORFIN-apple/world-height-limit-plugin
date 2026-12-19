@@ -1,16 +1,19 @@
 package ru.sorfin.worldheightlimit;
 
 import org.bukkit.Bukkit;
+import org.bukkit.Chunk;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
-import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Directional;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.InvalidConfigurationException;
+import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -26,7 +29,6 @@ import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.world.StructureGrowEvent;
 import org.bukkit.permissions.PermissionAttachmentInfo;
-import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
 import ru.sorfin.worldheightlimit.core.CompatibilityProfile;
 import ru.sorfin.worldheightlimit.core.DatapackWriter;
@@ -36,11 +38,17 @@ import ru.sorfin.worldheightlimit.core.HeightLimitMath.AccessDecision;
 import ru.sorfin.worldheightlimit.metrics.MetricsBootstrap;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.lang.reflect.Array;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -50,7 +58,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 import java.util.logging.Level;
+import java.util.stream.Stream;
 
 public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener {
 
@@ -59,13 +70,18 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
     private static final String DEFAULT_RELOAD_PERMISSION = "highbuildlimit.reload";
     private static final String DEFAULT_STATUS_PERMISSION = "highbuildlimit.status";
     private static final String DEFAULT_SET_PERMISSION = "highbuildlimit.set";
-    private static final String DEFAULT_FILL_PERMISSION = "highbuildlimit.fill";
+    private static final String DEFAULT_RELIGHT_PERMISSION = "highbuildlimit.relight";
     private static final String DEFAULT_LIMIT_PERMISSION_PREFIX = "worldheightlimit.limit";
+    private static final int DEFAULT_RELIGHT_RADIUS = 8;
+    private static final int MAX_RELIGHT_RADIUS = 32;
+    private static final int MAX_RELIGHT_CHUNKS_PER_WORLD = 4096;
 
     private final Map<UUID, Long> lastDeniedNoticeAt = new ConcurrentHashMap<>();
+    private final Set<String> relightingWorlds = ConcurrentHashMap.newKeySet();
 
     private volatile PluginSettings settings;
-    private volatile Object installedLogFilter;
+    private volatile boolean datapackUpdatedThisSession;
+    private volatile boolean lastDatapackSyncFailed;
 
     @Override
     public void onEnable() {
@@ -76,6 +92,16 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
         CompatibilityProfile compatibilityProfile = CompatibilityProfile.detect(minecraftVersion);
         if (compatibilityProfile == null) {
             getLogger().severe("Unsupported Minecraft version: " + minecraftVersion + ". Supported versions: 1.17 through 26.3.");
+            getLogger().severe("Build height restrictions above vanilla height are NOT active while this plugin is disabled.");
+            Bukkit.getPluginManager().disablePlugin(this);
+            return;
+        }
+
+        try {
+            loadValidatedConfigFile();
+        } catch (IOException | InvalidConfigurationException ex) {
+            getLogger().log(Level.SEVERE, "Invalid YAML in config.yml: " + ex.getMessage());
+            getLogger().severe("Build height restrictions above vanilla height are NOT active until config.yml is fixed and the server is restarted.");
             Bukkit.getPluginManager().disablePlugin(this);
             return;
         }
@@ -88,23 +114,25 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
         }
 
         try {
-            settings = reloadPluginSettings(compatibilityProfile);
+            settings = reloadPluginSettings(getConfig(), compatibilityProfile);
         } catch (IllegalArgumentException ex) {
             getLogger().log(Level.SEVERE, "Invalid config.yml: " + ex.getMessage());
+            getLogger().severe("Build height restrictions above vanilla height are NOT active until config.yml is fixed and the server is restarted.");
             Bukkit.getPluginManager().disablePlugin(this);
             return;
         }
 
-        syncOptionalLogFilters(settings.loggingSettings().suppressHeightmapWarnings());
         Bukkit.getPluginManager().registerEvents(this, this);
-        applyDatapackChanges(settings, true);
+        DatapackSyncResult syncResult = applyDatapackChanges(settings, true);
+        recordDatapackSyncResult(syncResult);
+        logLightingDiagnosticsOnEnable(syncResult);
         MetricsBootstrap.start(this);
     }
 
     @Override
     public void onDisable() {
-        syncOptionalLogFilters(false);
         lastDeniedNoticeAt.clear();
+        relightingWorlds.clear();
     }
 
     @EventHandler
@@ -172,19 +200,19 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
 
     @EventHandler(ignoreCancelled = true)
     public void onPistonExtend(BlockPistonExtendEvent event) {
-        if (shouldBlockPiston(event.getBlock(), event.getDirection(), event.getBlocks())) {
+        if (shouldBlockPiston(event.getBlock(), event.getDirection(), event.getBlocks(), true)) {
             event.setCancelled(true);
         }
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onPistonRetract(BlockPistonRetractEvent event) {
-        if (shouldBlockPiston(event.getBlock(), event.getDirection(), event.getBlocks())) {
+        if (shouldBlockPiston(event.getBlock(), event.getDirection(), event.getBlocks(), false)) {
             event.setCancelled(true);
         }
     }
 
-    private boolean shouldBlockPiston(Block piston, BlockFace direction, List<Block> movedBlocks) {
+    private boolean shouldBlockPiston(Block piston, BlockFace direction, List<Block> movedBlocks, boolean extending) {
         PluginSettings current = settings;
         World world = piston.getWorld();
         RestrictionRule rule = current.restrictions().forWorld(world);
@@ -194,11 +222,16 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
 
         int targetMaxY = current.targetMaxYForWorld(world);
         boolean pistonBelowVanilla = rule.enabled() && piston.getY() <= rule.vanillaMaxY();
-        int headY = piston.getRelative(direction).getY();
-        if (headY > targetMaxY || (pistonBelowVanilla && headY > rule.vanillaMaxY())) {
-            return true;
+        if (extending) {
+            int headY = piston.getRelative(direction).getY();
+            if (headY > targetMaxY || (pistonBelowVanilla && headY > rule.vanillaMaxY())) {
+                return true;
+            }
         }
         for (Block moved : movedBlocks) {
+            if (pistonBelowVanilla && moved.getY() > rule.vanillaMaxY()) {
+                return true;
+            }
             int destY = moved.getRelative(direction).getY();
             if (destY > targetMaxY || (pistonBelowVanilla && destY > rule.vanillaMaxY())) {
                 return true;
@@ -267,7 +300,13 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
 
     @EventHandler(ignoreCancelled = true)
     public void onBlockGrow(BlockGrowEvent event) {
-        if (shouldBlockGrowth(event.getBlock().getWorld(), event.getBlock().getY() - 1, event.getBlock().getY())) {
+        int targetY = event.getBlock().getY();
+        Material existingType = event.getBlock().getType();
+        Material newType = event.getNewState().getType();
+        boolean horizontalFruit = newType == Material.PUMPKIN || newType == Material.MELON;
+        boolean growsIntoEmpty = existingType.isAir() || existingType == Material.WATER;
+        int sourceY = (growsIntoEmpty && !horizontalFruit) ? targetY - 1 : targetY;
+        if (shouldBlockGrowth(event.getBlock().getWorld(), sourceY, targetY)) {
             event.setCancelled(true);
         }
     }
@@ -309,13 +348,12 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
         return switch (sub) {
             case "reload" -> handleReload(sender);
             case "status" -> handleStatus(sender);
-            case "debug" -> handleDebug(sender);
+            case "debug" -> handleDebug(sender, args);
             case "worlds" -> handleWorlds(sender);
             case "set" -> handleSet(sender, label, args);
-            case "fill" -> handleFill(sender, args);
-            case "platform" -> handlePlatform(sender, args);
+            case "relight" -> handleRelight(sender, label, args);
             default -> {
-                sendMessage(sender, "<yellow>Usage: /" + label + " <reload|status|debug|worlds|set|fill|platform|help>");
+                sendMessage(sender, "<yellow>Usage: /" + label + " <reload|status|debug|worlds|set|relight|help>");
                 yield true;
             }
         };
@@ -342,9 +380,8 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
             if (sender.hasPermission(current.messages().setPermission())) {
                 subs.add("set");
             }
-            if (sender.hasPermission(current.messages().fillPermission())) {
-                subs.add("fill");
-                subs.add("platform");
+            if (sender.hasPermission(current.messages().relightPermission())) {
+                subs.add("relight");
             }
             return filterPrefix(subs, args[0]);
         }
@@ -365,25 +402,25 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
             }
         }
 
-        if (sub.equals("fill") && sender.hasPermission(current.messages().fillPermission())) {
-            if (args.length >= 2 && args.length <= 7) {
-                return List.of("~");
+        if (sub.equals("debug") && args.length == 2 && sender.hasPermission(current.messages().statusPermission())) {
+            List<String> worlds = new ArrayList<>();
+            for (World world : Bukkit.getWorlds()) {
+                worlds.add(world.getName());
             }
-            if (args.length == 8) {
-                return filterBlockMaterials(args[7]);
-            }
+            return filterPrefix(worlds, args[1]);
         }
 
-        if (sub.equals("platform") && sender.hasPermission(current.messages().fillPermission())) {
-            if (args.length == 2) {
-                return filterPrefix(List.of("3", "5", "10", "20"), args[1]);
+        if (sub.equals("relight") && args.length == 2 && sender.hasPermission(current.messages().relightPermission())) {
+            List<String> options = new ArrayList<>();
+            if (sender instanceof Player) {
+                options.addAll(List.of("8", "16", "32", "all"));
+            } else {
+                options.add("all");
             }
-            if (args.length == 3) {
-                return filterBlockMaterials(args[2]);
+            for (World world : Bukkit.getWorlds()) {
+                options.add(world.getName());
             }
-            if (args.length == 4 && sender instanceof Player player) {
-                return filterPrefix(List.of(String.valueOf(player.getLocation().getBlockY() - 1), "~"), args[3]);
-            }
+            return filterPrefix(options, args[1]);
         }
 
         return Collections.emptyList();
@@ -395,24 +432,6 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
         for (String candidate : candidates) {
             if (candidate.toLowerCase(Locale.ROOT).startsWith(lower)) {
                 matches.add(candidate);
-            }
-        }
-        return matches;
-    }
-
-    private List<String> filterBlockMaterials(String prefix) {
-        String lower = prefix.toLowerCase(Locale.ROOT).replace("minecraft:", "");
-        List<String> matches = new ArrayList<>();
-        for (Material material : Material.values()) {
-            if (!material.isBlock()) {
-                continue;
-            }
-            String name = material.name().toLowerCase(Locale.ROOT);
-            if (name.startsWith(lower)) {
-                matches.add(name);
-                if (matches.size() >= 40) {
-                    break;
-                }
             }
         }
         return matches;
@@ -430,20 +449,30 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
             return true;
         }
 
-        reloadConfig();
+        YamlConfiguration probe;
+        try {
+            probe = loadValidatedConfigFile();
+        } catch (IOException | InvalidConfigurationException ex) {
+            sendMessage(sender, "<red>Config reload failed (invalid YAML): " + ex.getMessage());
+            return true;
+        }
+
         PluginSettings reloaded;
         try {
-            reloaded = reloadPluginSettings(current.compatibilityProfile());
+            reloaded = reloadPluginSettings(probe, current.compatibilityProfile());
         } catch (IllegalArgumentException ex) {
             sendMessage(sender, "<red>Config reload failed: " + ex.getMessage());
             return true;
         }
 
+        reloadConfig();
         settings = reloaded;
-        syncOptionalLogFilters(reloaded.loggingSettings().suppressHeightmapWarnings());
-        boolean changedAny = applyDatapackChanges(reloaded, false);
+        DatapackSyncResult syncResult = applyDatapackChanges(reloaded, false);
+        recordDatapackSyncResult(syncResult);
         sendMessage(sender, reloaded.messages().reloadSuccessMessage());
-        if (changedAny) {
+        if (syncResult == DatapackSyncResult.FAILED) {
+            sendMessage(sender, "<red>Failed to write datapack files. Check the server log for I/O errors.");
+        } else if (syncResult == DatapackSyncResult.UPDATED) {
             sendMessage(sender, reloaded.messages().restartRequiredMessage());
         } else {
             sendMessage(sender, reloaded.messages().reloadNoDatapackChangesMessage());
@@ -525,7 +554,7 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
 
         PluginSettings updated;
         try {
-            updated = reloadPluginSettings(current.compatibilityProfile());
+            updated = reloadPluginSettings(getConfig(), current.compatibilityProfile());
         } catch (IllegalArgumentException ex) {
             getConfig().set(configPath, previousRaw);
             sendMessage(sender, "<red>Could not apply height: " + ex.getMessage());
@@ -534,7 +563,8 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
 
         saveConfig();
         settings = updated;
-        boolean changedAny = applyDatapackChanges(updated, false);
+        DatapackSyncResult syncResult = applyDatapackChanges(updated, false);
+        recordDatapackSyncResult(syncResult);
 
         sendMessage(sender, "<green>Updated " + scope + " target max Y to <white>" + newMaxY + "</white>.");
         if (lowering) {
@@ -548,7 +578,9 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
         if (preview.enabled()) {
             sendMessage(sender, "<gray>Effective datapack max Y:</gray> <white>" + preview.effectiveMaxY() + " (height " + preview.height() + ")");
         }
-        if (changedAny) {
+        if (syncResult == DatapackSyncResult.FAILED) {
+            sendMessage(sender, "<red>Failed to write datapack files. Check the server log for I/O errors.");
+        } else if (syncResult == DatapackSyncResult.UPDATED) {
             sendMessage(sender, updated.messages().restartRequiredMessage());
         } else {
             sendMessage(sender, "<yellow>Datapack files already matched this height. Restart is still required if the world is not using it yet.");
@@ -577,11 +609,12 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
         }
         sendMessage(sender, "<gray>Notification mode:</gray> <white>" + current.messages().notificationMode().name()
             + " (" + current.messages().notificationCooldownMillis() + " ms)");
-        sendMessage(sender, "<gray>Suppress heightmap warnings:</gray> <white>" + current.loggingSettings().suppressHeightmapWarnings());
-        sendMessage(sender, "<gray>Max admin fill blocks:</gray> <white>" + current.adminTools().maxFillBlocks());
         sendMessage(sender, describeRestriction("Overworld", current.restrictions().overworld()));
         sendMessage(sender, describeRestriction("Nether", current.restrictions().nether()));
         sendMessage(sender, describeRestriction("End", current.restrictions().end()));
+        if (datapackUpdatedThisSession) {
+            sendMessage(sender, "<yellow>Pending restart: datapack files were updated during this session.");
+        }
         sendMessage(sender, "<yellow>Datapack height changes require a full server restart to take effect.");
         return true;
     }
@@ -595,34 +628,76 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
             + " (minY=" + spec.minY() + ", height=" + spec.height() + ")";
     }
 
-    private boolean handleDebug(CommandSender sender) {
+    private boolean handleDebug(CommandSender sender, String[] args) {
         PluginSettings current = settings;
         if (!sender.hasPermission(current.messages().statusPermission())) {
             sendMessage(sender, current.messages().noPermissionMessage());
             return true;
         }
 
-        World world = resolveWorld(sender);
-        if (world == null) {
-            sendMessage(sender, "<red>No loaded worlds were found.");
-            return true;
+        World world;
+        if (args.length >= 2) {
+            world = findLoadedWorld(args[1]);
+            if (world == null) {
+                sendMessage(sender, "<red>Unknown loaded world: <white>" + args[1] + "</white>");
+                return true;
+            }
+        } else {
+            world = resolveWorld(sender);
+            if (world == null) {
+                sendMessage(sender, "<red>No loaded worlds were found.");
+                return true;
+            }
         }
 
         DimensionSpec dimension = current.dimensionForWorld(world);
         RestrictionRule rule = current.restrictions().forWorld(world);
-        int loadedMinY = getWorldMinY(world);
+        int loadedMinY = world.getMinHeight();
         int loadedMaxY = getWorldMaxYInclusive(world);
-        boolean datapackOnDisk = isDatapackOnDisk(world);
-        boolean heightApplied = !dimension.enabled() || loadedMaxY == dimension.effectiveMaxY();
+        boolean datapackOnDisk = isDatapackOnDisk(world, dimension);
+        LoadedAmbientLightState ambientLightState = inspectLoadedDimensionLighting(world);
+        List<String> otherMissingAmbient = new ArrayList<>();
+        for (World other : Bukkit.getWorlds()) {
+            if (!other.equals(world) && inspectLoadedDimensionLighting(other) == LoadedAmbientLightState.MISSING) {
+                otherMissingAmbient.add(other.getName());
+            }
+        }
+        boolean heightApplied = dimension.enabled()
+            ? loadedMinY == dimension.minY() && loadedMaxY == dimension.effectiveMaxY()
+            : !isExpandedBeyondVanilla(world, current.compatibilityProfile());
 
         String status;
-        if (!datapackOnDisk) {
+        if (lastDatapackSyncFailed) {
+            status = "<red>Datapack write failed (check server logs)";
+        } else if (ambientLightState == LoadedAmbientLightState.MISSING) {
+            status = datapackUpdatedThisSession
+                ? "<red>Restart required (loaded dimension is missing ambient_light_color; older or incomplete datapack still active in memory)"
+                : "<red>Loaded dimension is missing ambient_light_color (check for conflicting datapacks and restart)";
+        } else if (!otherMissingAmbient.isEmpty()) {
+            status = "<red>Restart required (other loaded world(s) " + otherMissingAmbient + " are missing ambient_light_color)";
+        } else if (dimension.enabled() && !datapackOnDisk) {
             status = "<red>Datapack missing";
+        } else if (!dimension.enabled() && datapackOnDisk) {
+            status = "<yellow>Disabled dimension JSON still on disk (run /whl reload and restart)";
+        } else if (datapackUpdatedThisSession) {
+            status = "<yellow>Restart required (datapack files were updated this session; fully restart the server to load them)";
         } else if (!heightApplied) {
-            status = "<yellow>Restart required (loaded max Y=" + loadedMaxY + ", datapack max Y=" + dimension.effectiveMaxY() + ")";
+            String expectedRange = dimension.enabled()
+                ? dimension.minY() + " to " + dimension.effectiveMaxY()
+                : "vanilla (datapack disabled)";
+            status = "<yellow>Restart required (loaded=" + loadedMinY + " to " + loadedMaxY + ", expected=" + expectedRange + ")";
         } else {
             status = "<green>OK";
         }
+
+        String ambientDisplay = switch (ambientLightState) {
+            case PRESENT -> "<green>present";
+            case MISSING -> "<red>MISSING (restart required)";
+            case NOT_APPLICABLE -> "<gray>n/a";
+        };
+        String datapackDiskDisplay = dimension.enabled()
+            ? (datapackOnDisk ? "present" : "missing")
+            : (datapackOnDisk ? "present (stale)" : "disabled");
 
         sendMessage(sender, "<gold><bold>World Height Limit Info");
         sendMessage(sender, "");
@@ -634,11 +709,12 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
         sendMessage(sender, "<gray>Datapack effective max Y:</gray> <white>" + (dimension.enabled() ? dimension.effectiveMaxY() : "disabled"));
         sendMessage(sender, "<gray>Loaded world height range:</gray> <white>" + loadedMinY + " to " + loadedMaxY);
         sendMessage(sender, "<gray>Datapack total height:</gray> <white>" + (dimension.enabled() ? dimension.height() : "disabled"));
+        sendMessage(sender, "<gray>Loaded ambient light:</gray> " + ambientDisplay);
         sendMessage(sender, "");
         sendMessage(sender, "<gray>Vanilla player limit:</gray> <white>" + (rule.enabled() ? "enabled (Y=" + rule.vanillaMaxY() + ")" : "disabled"));
         sendMessage(sender, "<gray>Bypass permission:</gray> <white>" + current.messages().bypassPermission());
         sendMessage(sender, "");
-        sendMessage(sender, "<gray>Datapack on disk:</gray> <white>" + (datapackOnDisk ? "present" : "missing"));
+        sendMessage(sender, "<gray>Datapack on disk:</gray> <white>" + datapackDiskDisplay);
         sendMessage(sender, "<gray>Dimension:</gray> <white>" + getDimensionName(world));
         sendMessage(sender, "<gray>Status:</gray> " + status);
         return true;
@@ -658,7 +734,7 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
 
         sendMessage(sender, "<gold><bold>Loaded worlds");
         for (World world : Bukkit.getWorlds()) {
-            sendMessage(sender, "<gray>" + world.getName() + ":</gray> <white>" + getWorldMinY(world) + " to " + getWorldMaxYInclusive(world));
+            sendMessage(sender, "<gray>" + world.getName() + ":</gray> <white>" + world.getMinHeight() + " to " + getWorldMaxYInclusive(world));
         }
         return true;
     }
@@ -677,32 +753,29 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
     private void sendHelp(CommandSender sender, String label) {
         sendMessage(sender, "<gold><bold>WorldHeightLimit");
         sendMessage(sender, "<yellow>/" + label + " status <gray>- show current settings");
-        sendMessage(sender, "<yellow>/" + label + " debug <gray>- show detailed world height diagnostics");
+        sendMessage(sender, "<yellow>/" + label + " debug [world] <gray>- show detailed world height and lighting diagnostics");
         sendMessage(sender, "<yellow>/" + label + " worlds <gray>- list loaded world height ranges");
         sendMessage(sender, "<yellow>/" + label + " set [all|overworld|nether|end] <maxY> [confirm] <gray>- change target height");
+        sendMessage(sender, "<yellow>/" + label + " relight [radius|all|<world>] <gray>- recalculate lighting for currently loaded chunks only");
         sendMessage(sender, "<yellow>/" + label + " reload <gray>- reload config and sync datapack files");
-        sendMessage(sender, "<yellow>/" + label + " fill <x1> <y1> <z1> <x2> <y2> <z2> <block> <gray>- fill an area");
-        sendMessage(sender, "<yellow>/" + label + " platform <radius> <block> [y] <gray>- create a square platform around you");
         sendMessage(sender, "<yellow>/" + label + " help <gray>- show this help");
     }
 
-    private PluginSettings reloadPluginSettings(CompatibilityProfile compatibilityProfile) {
-        PluginMessages messages = loadMessages();
-        AdminTools adminTools = loadAdminTools();
-        LoggingSettings loggingSettings = loadLoggingSettings();
+    private PluginSettings reloadPluginSettings(FileConfiguration config, CompatibilityProfile compatibilityProfile) {
+        PluginMessages messages = loadMessages(config);
 
-        int globalTargetMaxY = getConfig().getInt("target-max-y", DimensionSpec.MAX_TARGET_Y);
+        int globalTargetMaxY = config.getInt("target-max-y", DimensionSpec.MAX_TARGET_Y);
         int minGlobalTarget = compatibilityProfile.minAllowedTargetY();
         if (globalTargetMaxY < minGlobalTarget || globalTargetMaxY > DimensionSpec.MAX_TARGET_Y) {
             throw new IllegalArgumentException("target-max-y must be between " + minGlobalTarget + " and " + DimensionSpec.MAX_TARGET_Y + ".");
         }
 
-        DimensionSpec overworld = loadDimensionSpec("overworld", globalTargetMaxY, compatibilityProfile.defaultOverworldMinY(), 2096, true);
-        DimensionSpec nether = loadDimensionSpec("nether", globalTargetMaxY, 0, 2032, false);
-        DimensionSpec end = loadDimensionSpec("end", globalTargetMaxY, 0, 2032, false);
+        DimensionSpec overworld = loadDimensionSpec(config, "overworld", globalTargetMaxY, compatibilityProfile.defaultOverworldMinY(), 2096, true);
+        DimensionSpec nether = loadDimensionSpec(config, "nether", globalTargetMaxY, 0, 2032, false);
+        DimensionSpec end = loadDimensionSpec(config, "end", globalTargetMaxY, 0, 2032, false);
 
-        RestrictionSettings restrictions = loadRestrictions(compatibilityProfile);
-        Map<String, Integer> worldTargetOverrides = loadWorldTargetOverrides();
+        RestrictionSettings restrictions = loadRestrictions(config, compatibilityProfile);
+        Map<String, Integer> worldTargetOverrides = loadWorldTargetOverrides(config);
         lastDeniedNoticeAt.clear();
 
         return new PluginSettings(
@@ -713,37 +786,29 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
             restrictions,
             worldTargetOverrides,
             messages,
-            adminTools,
-            loggingSettings,
             compatibilityProfile
         );
     }
 
-    private PluginMessages loadMessages() {
-        String bypassPermission = getConfig().getString("bypass-permission", DEFAULT_BYPASS_PERMISSION);
-        String reloadPermission = getConfig().getString("reload-permission", DEFAULT_RELOAD_PERMISSION);
-        String statusPermission = getConfig().getString("status-permission", DEFAULT_STATUS_PERMISSION);
-        String setPermission = getConfig().getString("set-permission", getConfig().contains("reload-permission") ? reloadPermission : DEFAULT_SET_PERMISSION);
-        String fillPermission = getConfig().getString("fill-permission", DEFAULT_FILL_PERMISSION);
-        String limitPermissionPrefix = getConfig().getString("limit-permission-prefix", DEFAULT_LIMIT_PERMISSION_PREFIX);
+    private PluginMessages loadMessages(FileConfiguration config) {
+        String bypassPermission = config.getString("bypass-permission", DEFAULT_BYPASS_PERMISSION);
+        String reloadPermission = config.getString("reload-permission", DEFAULT_RELOAD_PERMISSION);
+        String statusPermission = config.getString("status-permission", DEFAULT_STATUS_PERMISSION);
+        String setPermission = config.getString("set-permission", config.contains("reload-permission") ? reloadPermission : DEFAULT_SET_PERMISSION);
+        String relightPermission = config.getString("relight-permission", DEFAULT_RELIGHT_PERMISSION);
+        String limitPermissionPrefix = config.getString("limit-permission-prefix", DEFAULT_LIMIT_PERMISSION_PREFIX);
 
-        String deniedBuild = getConfig().getString("messages.denied-build", "<red>Only admins can build above the normal height limit.");
-        String deniedBreak = getConfig().getString("messages.denied-break", "<red>Only admins can break blocks above the normal height limit.");
-        String deniedTargetMax = getConfig().getString("messages.denied-target-max", "<red>You reached the configured world height limit (<white><max></white>).");
-        String noPermission = getConfig().getString("messages.no-permission", "<red>You do not have permission to use this command.");
-        String reloadSuccess = getConfig().getString("messages.reload-success", "<green>WorldHeightLimit config reloaded.");
-        String reloadNoDatapackChanges = getConfig().getString("messages.reload-no-datapack-changes", "<yellow>Player restrictions were updated. World height changes still need a full restart.");
-        String restartRequired = getConfig().getString("messages.restart-required", "<yellow>Datapack files changed. Fully restart the server to apply world height changes.");
-        String fillSuccess = getConfig().getString("messages.fill-success", "<green>Filled <white><count></white> blocks.");
-        String fillScheduled = getConfig().getString("messages.fill-scheduled", "<green>Scheduled fill of <white><count></white> blocks across <white><chunks></white> chunks (Folia).");
-        String platformSuccess = getConfig().getString("messages.platform-success", "<green>Platform created with <white><count></white> blocks.");
-        String fillTooLarge = getConfig().getString("messages.fill-too-large", "<red>That area is too large. Limit: <white><limit></white> blocks.");
-        String invalidBlock = getConfig().getString("messages.invalid-block", "<red>Unknown or unsupported block: <white><input></white>");
-        String playersOnly = getConfig().getString("messages.players-only", "<red>This command can only be used by a player.");
-        String invalidNumber = getConfig().getString("messages.invalid-number", "<red>Invalid number: <white><input></white>");
+        String deniedBuild = config.getString("messages.denied-build", "<red>Only admins can build above the normal height limit.");
+        String deniedBreak = config.getString("messages.denied-break", "<red>Only admins can break blocks above the normal height limit.");
+        String deniedTargetMax = config.getString("messages.denied-target-max", "<red>You reached the configured world height limit (<white><max></white>).");
+        String noPermission = config.getString("messages.no-permission", "<red>You do not have permission to use this command.");
+        String reloadSuccess = config.getString("messages.reload-success", "<green>WorldHeightLimit config reloaded.");
+        String reloadNoDatapackChanges = config.getString("messages.reload-no-datapack-changes", "<yellow>Player restrictions were updated. World height changes still need a full restart.");
+        String restartRequired = config.getString("messages.restart-required", "<yellow>Datapack files changed. Fully restart the server to apply world height changes.");
+        String invalidNumber = config.getString("messages.invalid-number", "<red>Invalid number: <white><input></white>");
 
-        NotificationMode mode = NotificationMode.fromString(getConfig().getString("messages.notification-mode", "CHAT"));
-        long cooldownMillis = getConfig().getLong("messages.notification-cooldown-millis", 1500L);
+        NotificationMode mode = NotificationMode.fromString(config.getString("messages.notification-mode", "CHAT"));
+        long cooldownMillis = config.getLong("messages.notification-cooldown-millis", 1500L);
         if (cooldownMillis < 0L) {
             throw new IllegalArgumentException("messages.notification-cooldown-millis must be 0 or greater.");
         }
@@ -753,7 +818,7 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
             reloadPermission,
             statusPermission,
             setPermission,
-            fillPermission,
+            relightPermission,
             limitPermissionPrefix == null ? "" : limitPermissionPrefix.trim(),
             deniedBuild,
             deniedBreak,
@@ -762,41 +827,20 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
             reloadSuccess,
             reloadNoDatapackChanges,
             restartRequired,
-            fillSuccess,
-            fillScheduled,
-            platformSuccess,
-            fillTooLarge,
-            invalidBlock,
-            playersOnly,
             invalidNumber,
             mode,
             cooldownMillis
         );
     }
 
-    private AdminTools loadAdminTools() {
-        ConfigurationSection section = getConfig().getConfigurationSection("admin-tools");
-        int maxFillBlocks = section != null ? section.getInt("max-fill-blocks", 200000) : 200000;
-        if (maxFillBlocks <= 0) {
-            throw new IllegalArgumentException("admin-tools.max-fill-blocks must be positive.");
-        }
-        return new AdminTools(maxFillBlocks);
-    }
-
-    private LoggingSettings loadLoggingSettings() {
-        ConfigurationSection section = getConfig().getConfigurationSection("logging");
-        boolean suppressHeightmapWarnings = section == null || section.getBoolean("suppress-heightmap-warnings", true);
-        return new LoggingSettings(suppressHeightmapWarnings);
-    }
-
-    private RestrictionSettings loadRestrictions(CompatibilityProfile profile) {
-        ConfigurationSection root = getConfig().getConfigurationSection("build-restrictions");
+    private RestrictionSettings loadRestrictions(FileConfiguration config, CompatibilityProfile profile) {
+        ConfigurationSection root = config.getConfigurationSection("build-restrictions");
         RestrictionRule overworld = loadRestrictionRule(root, "overworld", profile.defaultOverworldVanillaMaxY());
         RestrictionRule nether = loadRestrictionRule(root, "nether", 255);
         RestrictionRule end = loadRestrictionRule(root, "end", 255);
 
         Map<String, RestrictionRule> overrides = new LinkedHashMap<>();
-        ConfigurationSection overrideRoot = getConfig().getConfigurationSection("world-overrides");
+        ConfigurationSection overrideRoot = config.getConfigurationSection("world-overrides");
         if (overrideRoot != null) {
             for (String worldName : overrideRoot.getKeys(false)) {
                 ConfigurationSection sec = overrideRoot.getConfigurationSection(worldName);
@@ -809,9 +853,9 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
         return new RestrictionSettings(overworld, nether, end, overrides);
     }
 
-    private Map<String, Integer> loadWorldTargetOverrides() {
+    private Map<String, Integer> loadWorldTargetOverrides(FileConfiguration config) {
         Map<String, Integer> overrides = new LinkedHashMap<>();
-        ConfigurationSection overrideRoot = getConfig().getConfigurationSection("world-overrides");
+        ConfigurationSection overrideRoot = config.getConfigurationSection("world-overrides");
         if (overrideRoot != null) {
             for (String worldName : overrideRoot.getKeys(false)) {
                 ConfigurationSection sec = overrideRoot.getConfigurationSection(worldName);
@@ -848,13 +892,14 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
     }
 
     private DimensionSpec loadDimensionSpec(
+        FileConfiguration config,
         String key,
         int globalTargetMaxY,
         int defaultMinY,
         int defaultLogicalHeight,
         boolean supportsCloudHeight
     ) {
-        ConfigurationSection section = getConfig().getConfigurationSection("dimensions." + key);
+        ConfigurationSection section = config.getConfigurationSection("dimensions." + key);
         boolean enabled = section == null || section.getBoolean("enabled", true);
         int minY = section != null ? section.getInt("min-y", defaultMinY) : defaultMinY;
         int dimTargetMaxY = section != null && section.isInt("target-max-y")
@@ -874,9 +919,15 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
     private AccessDecision evaluatePlayerAccess(PluginSettings current, Player player, World world, int y) {
         RestrictionRule rule = current.restrictions().forWorld(world);
         int targetMaxY = current.targetMaxYForWorld(world);
+        if (y > targetMaxY) {
+            return AccessDecision.DENIED_TARGET_MAX_Y;
+        }
+        if (!rule.enabled() || y <= rule.vanillaMaxY()) {
+            return AccessDecision.ALLOWED;
+        }
         boolean hasBypass = player.hasPermission(current.messages().bypassPermission());
         Integer tieredLimit = null;
-        if (!hasBypass && rule.enabled() && !current.messages().limitPermissionPrefix().isEmpty()) {
+        if (!hasBypass && !current.messages().limitPermissionPrefix().isEmpty()) {
             List<String> granted = new ArrayList<>();
             for (PermissionAttachmentInfo info : player.getEffectivePermissions()) {
                 if (info.getValue()) {
@@ -949,225 +1000,387 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
         return HeightLimitMath.formatMiniTags(message);
     }
 
-    private void syncOptionalLogFilters(boolean enable) {
-        if (enable && installedLogFilter != null) {
-            return;
-        }
-        if (!enable && installedLogFilter == null) {
-            return;
-        }
-
-        try {
-            Class<?> logManagerClass = Class.forName("org.apache.logging.log4j.LogManager");
-            Object context = logManagerClass.getMethod("getContext", boolean.class).invoke(null, false);
-            Object configuration = context.getClass().getMethod("getConfiguration").invoke(context);
-            Object rootLoggerConfig = configuration.getClass().getMethod("getRootLogger").invoke(configuration);
-            Class<?> filterClass = Class.forName("org.apache.logging.log4j.core.Filter");
-
-            if (enable) {
-                @SuppressWarnings({"unchecked", "rawtypes"})
-                Class<Enum> resultClass = (Class<Enum>) Class.forName("org.apache.logging.log4j.core.Filter$Result");
-                @SuppressWarnings("unchecked")
-                Object deny = Enum.valueOf(resultClass, "DENY");
-                @SuppressWarnings("unchecked")
-                Object neutral = Enum.valueOf(resultClass, "NEUTRAL");
-
-                Class<?> regexFilterClass = Class.forName("org.apache.logging.log4j.core.filter.RegexFilter");
-                Method createFilter = regexFilterClass.getMethod("createFilter", String.class, String[].class, Boolean.class, resultClass, resultClass);
-                Object filter = createFilter.invoke(null, ".*Ignoring heightmap data for chunk.*", null, Boolean.FALSE, deny, neutral);
-
-                rootLoggerConfig.getClass().getMethod("addFilter", filterClass).invoke(rootLoggerConfig, filter);
-                context.getClass().getMethod("updateLoggers").invoke(context);
-                installedLogFilter = filter;
-                getLogger().info("Installed filter for heightmap warning spam.");
-            } else {
-                rootLoggerConfig.getClass().getMethod("removeFilter", filterClass).invoke(rootLoggerConfig, installedLogFilter);
-                context.getClass().getMethod("updateLoggers").invoke(context);
-                installedLogFilter = null;
-                getLogger().info("Removed filter for heightmap warning spam.");
-            }
-        } catch (ReflectiveOperationException ex) {
-            getLogger().warning("Could not update heightmap warning filter: " + ex.getMessage());
-        }
-    }
-
-    private boolean handleFill(CommandSender sender, String[] args) {
+    private boolean handleRelight(CommandSender sender, String label, String[] args) {
         PluginSettings current = settings;
-        if (!sender.hasPermission(current.messages().fillPermission())) {
+        if (!sender.hasPermission(current.messages().relightPermission())) {
             sendMessage(sender, current.messages().noPermissionMessage());
             return true;
         }
-        if (args.length != 8) {
-            sendMessage(sender, "<yellow>Usage: /worldheightlimit fill <x1> <y1> <z1> <x2> <y2> <z2> <block>");
-            return true;
-        }
 
-        World world = resolveWorld(sender);
-        if (world == null) {
-            sendMessage(sender, current.messages().playersOnlyMessage());
+        if (isFolia()) {
+            sendMessage(sender, "<yellow>Global chunk relighting is not available on Folia.");
+            sendMessage(sender, "<yellow>Fully restart the server onto 2.0.2+ first to restore dimension ambient lighting; for any isolated dark spots, trigger local light updates or relight a backup on Paper.");
             return true;
         }
 
         Player player = sender instanceof Player p ? p : null;
-        Integer x1 = parseCoordinate(sender, args[1], player != null ? player.getLocation().getBlockX() : null);
-        Integer y1 = parseCoordinate(sender, args[2], player != null ? player.getLocation().getBlockY() : null);
-        Integer z1 = parseCoordinate(sender, args[3], player != null ? player.getLocation().getBlockZ() : null);
-        Integer x2 = parseCoordinate(sender, args[4], player != null ? player.getLocation().getBlockX() : null);
-        Integer y2 = parseCoordinate(sender, args[5], player != null ? player.getLocation().getBlockY() : null);
-        Integer z2 = parseCoordinate(sender, args[6], player != null ? player.getLocation().getBlockZ() : null);
-        if (x1 == null || y1 == null || z1 == null || x2 == null || y2 == null || z2 == null) {
+        List<World> targetWorlds = new ArrayList<>();
+        Integer radius = null;
+
+        if (args.length == 1) {
+            if (player != null) {
+                targetWorlds.add(player.getWorld());
+                radius = DEFAULT_RELIGHT_RADIUS;
+            } else {
+                targetWorlds.addAll(Bukkit.getWorlds());
+            }
+        } else if (args.length == 2) {
+            String arg = args[1];
+            if (arg.equalsIgnoreCase("all")) {
+                targetWorlds.addAll(Bukkit.getWorlds());
+            } else {
+                World world = findLoadedWorld(arg);
+                if (world != null) {
+                    targetWorlds.add(world);
+                } else {
+                    Integer parsed = tryParseInt(arg);
+                    if (parsed != null) {
+                        if (player == null) {
+                            sendMessage(sender, "<yellow>Radius mode requires a player. From console, run /" + label + " relight [all|<world>].");
+                            return true;
+                        }
+                        if (parsed < 0 || parsed > MAX_RELIGHT_RADIUS) {
+                            sendMessage(sender, "<red>Relight radius must be between 0 and " + MAX_RELIGHT_RADIUS + ".");
+                            return true;
+                        }
+                        targetWorlds.add(player.getWorld());
+                        radius = parsed;
+                    } else {
+                        sendMessage(sender, "<red>Unknown loaded world: <white>" + arg + "</white>");
+                        sendMessage(sender, "<yellow>Usage: /" + label + " relight [radius|all|<world>]");
+                        return true;
+                    }
+                }
+            }
+        } else {
+            sendMessage(sender, "<yellow>Usage: /" + label + " relight [radius|all|<world>]");
             return true;
         }
 
-        BlockData blockData = parseBlockData(sender, args[7]);
-        if (blockData == null) {
+        if (targetWorlds.isEmpty()) {
+            sendMessage(sender, "<red>No loaded worlds were found.");
             return true;
         }
 
-        int worldMinY = getWorldMinY(world);
-        int worldMaxY = getWorldMaxYInclusive(world);
-        FillSelection selection = FillSelection.of(x1, y1, z1, x2, y2, z2).clampY(worldMinY, worldMaxY);
-        if (selection == null) {
-            sendMessage(sender, "<red>Selection is completely outside the loaded world height (" + worldMinY + " to " + worldMaxY + ").");
-            return true;
-        }
-        if (selection.volume() > current.adminTools().maxFillBlocks()) {
-            sendMessage(sender, current.messages().fillTooLargeMessage()
-                .replace("<limit>", String.valueOf(current.adminTools().maxFillBlocks())));
+        if (!isStarLightRelightSupported(targetWorlds.get(0))) {
+            sendUnsupportedRelightMessage(sender);
             return true;
         }
 
-        executeFill(sender, world, selection, blockData, false);
+        List<String> missingAmbientWorlds = new ArrayList<>();
+        for (World world : targetWorlds) {
+            if (inspectLoadedDimensionLighting(world) == LoadedAmbientLightState.MISSING) {
+                missingAmbientWorlds.add(world.getName());
+            }
+        }
+        if (!missingAmbientWorlds.isEmpty()) {
+            sendMessage(sender, "<red>Refusing to relight while " + missingAmbientWorlds + " is missing ambient_light_color in memory (older or incomplete datapack still active).");
+            sendMessage(sender, "<yellow>Perform ONE MORE full server restart first so Minecraft loads the fixed dimension lighting, then re-run <white>/" + label + " relight</white> if any dark chunks remain.");
+            return true;
+        }
+        if (datapackUpdatedThisSession) {
+            sendMessage(sender, "<yellow>Note: Datapack files changed this session. Fully restart the server so updated world height/lighting definitions take effect.");
+        }
+
+        int totalQueued = 0;
+        for (World world : targetWorlds) {
+            String worldName = world.getName();
+            if (!relightingWorlds.add(worldName)) {
+                sendMessage(sender, "<yellow>A relight is already running for <white>" + worldName + "</white>; skipping duplicate request.");
+                continue;
+            }
+
+            boolean released = false;
+            try {
+                List<int[]> chunks = new ArrayList<>();
+                if (radius != null && player != null) {
+                    int centerX = player.getLocation().getBlockX() >> 4;
+                    int centerZ = player.getLocation().getBlockZ() >> 4;
+                    for (int dx = -radius; dx <= radius; dx++) {
+                        for (int dz = -radius; dz <= radius; dz++) {
+                            int cx = centerX + dx;
+                            int cz = centerZ + dz;
+                            if (world.isChunkLoaded(cx, cz)) {
+                                chunks.add(new int[] { cx, cz });
+                            }
+                        }
+                    }
+                } else {
+                    Chunk[] loadedChunks = world.getLoadedChunks();
+                    if (loadedChunks.length > MAX_RELIGHT_CHUNKS_PER_WORLD) {
+                        sendMessage(sender, "<yellow>Skipped <white>" + worldName + "</white>: " + loadedChunks.length
+                            + " chunks loaded (exceeds safety cap " + MAX_RELIGHT_CHUNKS_PER_WORLD + "). Stand in affected areas and run <white>/" + label + " relight 16</white>.");
+                        relightingWorlds.remove(worldName);
+                        released = true;
+                        continue;
+                    }
+                    for (Chunk loaded : loadedChunks) {
+                        chunks.add(new int[] { loaded.getX(), loaded.getZ() });
+                    }
+                }
+
+                if (chunks.isEmpty()) {
+                    sendMessage(sender, "<gray>Skipped <white>" + worldName + "</white>: 0 loaded chunks.");
+                    relightingWorlds.remove(worldName);
+                    released = true;
+                    continue;
+                }
+
+                int queued = relightLoadedChunks(world, chunks, completed -> {
+                    relightingWorlds.remove(worldName);
+                    if (completed <= 0 || !isEnabled()) {
+                        return;
+                    }
+                    String doneMsg = "<green>Relit <white>" + completed + "</white> loaded chunks in <white>" + worldName + "</white> (no blocks modified).";
+                    try {
+                        Bukkit.getScheduler().runTask(this, () -> {
+                            if (!(sender instanceof Player p) || p.isOnline()) {
+                                sendMessage(sender, doneMsg);
+                            } else {
+                                getLogger().info("Relit " + completed + " loaded chunks in " + worldName + " (no blocks modified).");
+                            }
+                        });
+                    } catch (RuntimeException ignored) {
+                        // Plugin disabled concurrently during server shutdown.
+                    }
+                });
+                if (queued > 0) {
+                    totalQueued += queued;
+                    String skippedNote = queued < chunks.size() ? " (" + (chunks.size() - queued) + " border/unlit skipped)" : "";
+                    sendMessage(sender, "<gray>Queued safe relight for <white>" + queued + "</white> loaded chunks in <white>" + worldName + "</white>" + skippedNote + "...");
+                } else {
+                    relightingWorlds.remove(worldName);
+                    released = true;
+                    sendMessage(sender, "<gray>Skipped <white>" + worldName + "</white>: 0 loaded chunks were eligible for relighting.");
+                }
+            } catch (UnsupportedOperationException ex) {
+                if (!released) {
+                    relightingWorlds.remove(worldName);
+                }
+                sendUnsupportedRelightMessage(sender);
+                return true;
+            } catch (RuntimeException ex) {
+                if (!released) {
+                    relightingWorlds.remove(worldName);
+                }
+                getLogger().log(Level.WARNING, "Failed to relight chunks in " + worldName, ex);
+                sendMessage(sender, "<red>Failed to relight chunks in " + worldName + ": " + ex.getMessage());
+                continue;
+            }
+        }
+
+        if (totalQueued == 0) {
+            sendMessage(sender, "<yellow>No loaded chunks were eligible for relighting (unloaded chunks are skipped; stand in the affected area and re-run).");
+        }
         return true;
     }
 
-    private boolean handlePlatform(CommandSender sender, String[] args) {
-        PluginSettings current = settings;
-        if (!sender.hasPermission(current.messages().fillPermission())) {
-            sendMessage(sender, current.messages().noPermissionMessage());
-            return true;
+    private void sendUnsupportedRelightMessage(CommandSender sender) {
+        if (isPaperServer()) {
+            sendMessage(sender, "<yellow>Direct relight requires Paper/Purpur 1.21+. On older Paper builds, run <white>/paper fixlight</white> in-game as an operator.");
+        } else {
+            sendMessage(sender, "<yellow>Live StarLight relighting requires Paper or Purpur. On Spigot/Bukkit (not Paper 26.x), back up all worlds and start your Spigot or Vanilla server JAR once with <white>--forceUpgrade --eraseCache --nogui</white> (note: Multiverse worlds are not upgraded automatically).");
         }
-        if (!(sender instanceof Player player)) {
-            sendMessage(sender, current.messages().playersOnlyMessage());
-            return true;
-        }
-        if (args.length != 3 && args.length != 4) {
-            sendMessage(sender, "<yellow>Usage: /worldheightlimit platform <radius> <block> [y]");
-            return true;
-        }
-
-        Integer radius = parseInt(sender, args[1]);
-        if (radius == null) {
-            return true;
-        }
-        if (radius < 0) {
-            sendMessage(sender, current.messages().invalidNumberMessage().replace("<input>", args[1]));
-            return true;
-        }
-
-        BlockData blockData = parseBlockData(sender, args[2]);
-        if (blockData == null) {
-            return true;
-        }
-
-        Integer y = args.length == 4
-            ? parseCoordinate(sender, args[3], player.getLocation().getBlockY())
-            : player.getLocation().getBlockY() - 1;
-        if (y == null) {
-            return true;
-        }
-
-        World world = player.getWorld();
-        int worldMinY = getWorldMinY(world);
-        int worldMaxY = getWorldMaxYInclusive(world);
-        if (y < worldMinY || y > worldMaxY) {
-            sendMessage(sender, "<red>Target Y (" + y + ") is outside the loaded world height (" + worldMinY + " to " + worldMaxY + ").");
-            return true;
-        }
-
-        int x = player.getLocation().getBlockX();
-        int z = player.getLocation().getBlockZ();
-        FillSelection selection = FillSelection.of(x - radius, y, z - radius, x + radius, y, z + radius);
-        if (selection.volume() > current.adminTools().maxFillBlocks()) {
-            sendMessage(sender, current.messages().fillTooLargeMessage()
-                .replace("<limit>", String.valueOf(current.adminTools().maxFillBlocks())));
-            return true;
-        }
-
-        executeFill(sender, world, selection, blockData, true);
-        return true;
     }
 
-    private void executeFill(CommandSender sender, World world, FillSelection selection, BlockData blockData, boolean isPlatform) {
-        PluginSettings current = settings;
-        Object regionScheduler = findFoliaRegionScheduler();
-        if (regionScheduler != null) {
-            int chunksScheduled = scheduleFoliaFill(regionScheduler, world, selection, blockData);
-            sendMessage(sender, current.messages().fillScheduledMessage()
-                .replace("<count>", String.valueOf(selection.volume()))
-                .replace("<chunks>", String.valueOf(chunksScheduled)));
-            return;
+    private boolean isStarLightRelightSupported(World world) {
+        try {
+            Object serverLevel = world.getClass().getMethod("getHandle").invoke(world);
+            Object chunkSource = serverLevel.getClass().getMethod("getChunkSource").invoke(serverLevel);
+            Object lightEngine = chunkSource.getClass().getMethod("getLightEngine").invoke(chunkSource);
+            Class.forName("net.minecraft.world.level.ChunkPos").getConstructor(int.class, int.class);
+            lightEngine.getClass().getMethod("starlight$serverRelightChunks", Collection.class, Consumer.class, IntConsumer.class);
+            return true;
+        } catch (ReflectiveOperationException | LinkageError ex) {
+            return false;
         }
-
-        long changed = fillRange(world, selection.minX(), selection.maxX(), selection.minY(), selection.maxY(), selection.minZ(), selection.maxZ(), blockData);
-        String template = isPlatform ? current.messages().platformSuccessMessage() : current.messages().fillSuccessMessage();
-        sendMessage(sender, template.replace("<count>", String.valueOf(changed)));
     }
 
-    private Object findFoliaRegionScheduler() {
+    private int relightLoadedChunks(World world, List<int[]> chunkCoords, IntConsumer onComplete) {
+        try {
+            Object serverLevel = world.getClass().getMethod("getHandle").invoke(world);
+            Object chunkSource = serverLevel.getClass().getMethod("getChunkSource").invoke(serverLevel);
+            Object lightEngine = chunkSource.getClass().getMethod("getLightEngine").invoke(chunkSource);
+            Class<?> chunkPosClass = Class.forName("net.minecraft.world.level.ChunkPos");
+            Constructor<?> chunkPosCtor = chunkPosClass.getConstructor(int.class, int.class);
+            Method relightMethod = lightEngine.getClass().getMethod(
+                "starlight$serverRelightChunks",
+                Collection.class,
+                Consumer.class,
+                IntConsumer.class
+            );
+
+            List<Object> positions = new ArrayList<>(chunkCoords.size());
+            for (int[] coord : chunkCoords) {
+                positions.add(chunkPosCtor.newInstance(coord[0], coord[1]));
+            }
+            return (Integer) relightMethod.invoke(
+                lightEngine,
+                positions,
+                (Consumer<Object>) ignored -> { },
+                onComplete
+            );
+        } catch (InvocationTargetException ex) {
+            Throwable cause = ex.getCause();
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            throw new RuntimeException("StarLight relight invocation failed.", cause != null ? cause : ex);
+        } catch (ReflectiveOperationException | LinkageError ex) {
+            throw new UnsupportedOperationException("StarLight relight API unavailable on this server.", ex);
+        }
+    }
+
+    private boolean isFolia() {
         try {
             Class.forName("io.papermc.paper.threadedregions.RegionizedServer");
-            return Bukkit.getServer().getClass().getMethod("getRegionScheduler").invoke(Bukkit.getServer());
-        } catch (ReflectiveOperationException | LinkageError ex) {
+            return true;
+        } catch (ClassNotFoundException | LinkageError ex) {
+            return false;
+        }
+    }
+
+    private boolean isPaperServer() {
+        try {
+            Class.forName("io.papermc.paper.configuration.Configuration");
+            return true;
+        } catch (ClassNotFoundException | LinkageError ex) {
+            try {
+                Class.forName("com.destroystokyo.paper.PaperConfig");
+                return true;
+            } catch (ClassNotFoundException | LinkageError ignored) {
+                return false;
+            }
+        }
+    }
+
+    private Integer tryParseInt(String value) {
+        if (value == null || value.isEmpty()) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException ex) {
             return null;
         }
     }
 
-    private int scheduleFoliaFill(Object regionScheduler, World world, FillSelection selection, BlockData blockData) {
-        int minChunkX = selection.minX() >> 4;
-        int maxChunkX = selection.maxX() >> 4;
-        int minChunkZ = selection.minZ() >> 4;
-        int maxChunkZ = selection.maxZ() >> 4;
-        int scheduled = 0;
-
-        try {
-            Method execute = regionScheduler.getClass().getMethod("execute", Plugin.class, World.class, int.class, int.class, Runnable.class);
-            for (int cx = minChunkX; cx <= maxChunkX; cx++) {
-                int xStart = Math.max(selection.minX(), cx << 4);
-                int xEnd = Math.min(selection.maxX(), (cx << 4) + 15);
-                for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
-                    int zStart = Math.max(selection.minZ(), cz << 4);
-                    int zEnd = Math.min(selection.maxZ(), (cz << 4) + 15);
-                    final int fx1 = xStart;
-                    final int fx2 = xEnd;
-                    final int fz1 = zStart;
-                    final int fz2 = zEnd;
-                    Runnable task = () -> fillRange(world, fx1, fx2, selection.minY(), selection.maxY(), fz1, fz2, blockData);
-                    execute.invoke(regionScheduler, this, world, cx, cz, task);
-                    scheduled++;
-                }
-            }
-        } catch (ReflectiveOperationException ex) {
-            getLogger().log(Level.SEVERE, "Failed to schedule Folia region fill", ex);
+    private World findLoadedWorld(String name) {
+        World exact = Bukkit.getWorld(name);
+        if (exact != null) {
+            return exact;
         }
-        return scheduled;
+        for (World world : Bukkit.getWorlds()) {
+            if (world.getName().equalsIgnoreCase(name)) {
+                return world;
+            }
+        }
+        return null;
     }
 
-    private long fillRange(World world, int minX, int maxX, int minY, int maxY, int minZ, int maxZ, BlockData blockData) {
-        long changed = 0L;
-        for (int x = minX; x <= maxX; x++) {
-            for (int y = minY; y <= maxY; y++) {
-                for (int z = minZ; z <= maxZ; z++) {
-                    Block block = world.getBlockAt(x, y, z);
-                    if (block.getBlockData().matches(blockData)) {
-                        continue;
-                    }
-                    block.setBlockData(blockData, false);
-                    changed++;
-                }
+    private YamlConfiguration loadValidatedConfigFile() throws IOException, InvalidConfigurationException {
+        Path configPath = getDataFolder().toPath().resolve("config.yml");
+        YamlConfiguration probe = new YamlConfiguration();
+        if (Files.exists(configPath)) {
+            probe.load(configPath.toFile());
+        }
+        try (InputStream defaultStream = getResource("config.yml")) {
+            if (defaultStream != null) {
+                YamlConfiguration defaults = YamlConfiguration.loadConfiguration(new InputStreamReader(defaultStream, StandardCharsets.UTF_8));
+                probe.setDefaults(defaults);
             }
         }
-        return changed;
+        return probe;
+    }
+
+    private void recordDatapackSyncResult(DatapackSyncResult result) {
+        if (result == DatapackSyncResult.UPDATED) {
+            datapackUpdatedThisSession = true;
+            lastDatapackSyncFailed = false;
+        } else if (result == DatapackSyncResult.FAILED) {
+            lastDatapackSyncFailed = true;
+        } else {
+            lastDatapackSyncFailed = false;
+        }
+    }
+
+    private void logLightingDiagnosticsOnEnable(DatapackSyncResult syncResult) {
+        List<String> brokenAmbientWorlds = new ArrayList<>();
+        for (World world : Bukkit.getWorlds()) {
+            if (inspectLoadedDimensionLighting(world) == LoadedAmbientLightState.MISSING) {
+                brokenAmbientWorlds.add(world.getName());
+            }
+        }
+        if (!brokenAmbientWorlds.isEmpty()) {
+            String action = switch (syncResult) {
+                case UPDATED -> "Updated datapack files have been written; perform ONE MORE full server restart to restore normal lighting without data loss.";
+                case FAILED -> "Datapack sync failed (see error above); fix file permissions, run '/whl reload', and fully restart the server.";
+                case UNCHANGED -> "Datapack files on disk were already up to date; check for conflicting datapacks overriding dimension_type and perform a full server restart.";
+            };
+            getLogger().warning(
+                "Loaded world(s) " + brokenAmbientWorlds + " are missing minecraft:visual/ambient_light_color in memory "
+                    + "(typically caused by an older or incomplete datapack still active before restart). " + action
+            );
+        }
+        if (syncResult == DatapackSyncResult.UPDATED && hasExistingRegionFiles()) {
+            getLogger().warning(
+                "Existing region files were detected. Existing blocks are preserved; after restarting, run '/whl relight' "
+                    + "(or '/paper fixlight' in-game on older Paper) if any existing chunks still show dark lighting artifacts."
+            );
+        }
+    }
+
+    private LoadedAmbientLightState inspectLoadedDimensionLighting(World world) {
+        try {
+            Class<?> envAttrsClass = Class.forName("net.minecraft.world.attribute.EnvironmentAttributes");
+            Class<?> envAttrClass = Class.forName("net.minecraft.world.attribute.EnvironmentAttribute");
+            Object ambientLightColor = envAttrsClass.getField("AMBIENT_LIGHT_COLOR").get(null);
+            Object serverLevel = world.getClass().getMethod("getHandle").invoke(world);
+            Object dimType = serverLevel.getClass().getMethod("dimensionType").invoke(serverLevel);
+            Object attrs = dimType.getClass().getMethod("attributes").invoke(dimType);
+            boolean present = (Boolean) attrs.getClass().getMethod("contains", envAttrClass).invoke(attrs, ambientLightColor);
+            return present ? LoadedAmbientLightState.PRESENT : LoadedAmbientLightState.MISSING;
+        } catch (InvocationTargetException ex) {
+            getLogger().log(Level.WARNING, "Failed to inspect loaded ambient_light_color for world " + world.getName(), ex.getCause() != null ? ex.getCause() : ex);
+            return LoadedAmbientLightState.NOT_APPLICABLE;
+        } catch (ReflectiveOperationException | LinkageError ex) {
+            return LoadedAmbientLightState.NOT_APPLICABLE;
+        }
+    }
+
+    private boolean isExpandedBeyondVanilla(World world, CompatibilityProfile profile) {
+        boolean netherOrEnd = world.getEnvironment() == World.Environment.NETHER || world.getEnvironment() == World.Environment.THE_END;
+        int vanillaMinY = netherOrEnd ? 0 : profile.defaultOverworldMinY();
+        int vanillaMaxY = netherOrEnd ? 255 : profile.defaultOverworldVanillaMaxY();
+        return world.getMinHeight() != vanillaMinY || getWorldMaxYInclusive(world) != vanillaMaxY;
+    }
+
+    private boolean hasExistingRegionFiles() {
+        Set<Path> candidateRegionDirs = new LinkedHashSet<>();
+        for (Path saveRoot : discoverSaveRoots()) {
+            candidateRegionDirs.add(saveRoot.resolve("region").toAbsolutePath().normalize());
+            candidateRegionDirs.add(saveRoot.resolve("dimensions").resolve("minecraft").resolve("overworld").resolve("region").toAbsolutePath().normalize());
+            candidateRegionDirs.add(saveRoot.resolve("dimensions").resolve("minecraft").resolve("the_nether").resolve("region").toAbsolutePath().normalize());
+            candidateRegionDirs.add(saveRoot.resolve("dimensions").resolve("minecraft").resolve("the_end").resolve("region").toAbsolutePath().normalize());
+        }
+        for (World world : Bukkit.getWorlds()) {
+            Path folder = world.getWorldFolder().toPath().toAbsolutePath().normalize();
+            candidateRegionDirs.add(folder.resolve("region"));
+            candidateRegionDirs.add(folder.resolve("DIM-1").resolve("region"));
+            candidateRegionDirs.add(folder.resolve("DIM1").resolve("region"));
+        }
+        for (Path regionDir : candidateRegionDirs) {
+            if (!Files.isDirectory(regionDir)) {
+                continue;
+            }
+            try (Stream<Path> files = Files.list(regionDir)) {
+                if (files.anyMatch(p -> p.getFileName().toString().endsWith(".mca"))) {
+                    return true;
+                }
+            } catch (IOException ignored) {
+            }
+        }
+        return false;
     }
 
     private World resolveWorld(CommandSender sender) {
@@ -1190,24 +1403,23 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
         };
     }
 
-    private int getWorldMinY(World world) {
-        try {
-            Object value = world.getClass().getMethod("getMinHeight").invoke(world);
-            if (value instanceof Integer minY) {
-                return minY;
-            }
-        } catch (ReflectiveOperationException ignored) {
-        }
-        return 0;
-    }
-
     private int getWorldMaxYInclusive(World world) {
         return world.getMaxHeight() - 1;
     }
 
-    private boolean isDatapackOnDisk(World world) {
+    private boolean isDatapackOnDisk(World world, DimensionSpec dimension) {
         Path primaryRoot = resolvePrimarySaveRoot(world);
-        return Files.exists(primaryRoot.resolve("datapacks").resolve(PACK_NAME).resolve("pack.mcmeta"));
+        Path packRoot = primaryRoot.resolve("datapacks").resolve(PACK_NAME);
+        String dimFile = switch (world.getEnvironment()) {
+            case NETHER -> "the_nether.json";
+            case THE_END -> "the_end.json";
+            default -> "overworld.json";
+        };
+        Path dimJson = packRoot.resolve("data").resolve("minecraft").resolve("dimension_type").resolve(dimFile);
+        if (!dimension.enabled()) {
+            return Files.exists(dimJson);
+        }
+        return Files.exists(packRoot.resolve("pack.mcmeta")) && Files.exists(dimJson);
     }
 
     private String resolveMinecraftVersion() {
@@ -1225,21 +1437,6 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
         return dashIndex >= 0 ? bukkitVersion.substring(0, dashIndex) : bukkitVersion;
     }
 
-    private Integer parseCoordinate(CommandSender sender, String input, Integer base) {
-        if (input.startsWith("~")) {
-            if (base == null) {
-                sendMessage(sender, settings.messages().playersOnlyMessage());
-                return null;
-            }
-            if (input.length() == 1) {
-                return base;
-            }
-            Integer offset = parseInt(sender, input.substring(1));
-            return offset == null ? null : base + offset;
-        }
-        return parseInt(sender, input);
-    }
-
     private Integer parseInt(CommandSender sender, String input) {
         try {
             return Integer.parseInt(input);
@@ -1249,31 +1446,15 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
         }
     }
 
-    private BlockData parseBlockData(CommandSender sender, String input) {
-        try {
-            BlockData data = Bukkit.createBlockData(input.toLowerCase(Locale.ROOT));
-            if (data.getMaterial().isBlock()) {
-                return data;
-            }
-        } catch (IllegalArgumentException ignored) {
-            // Fall through to Material.matchMaterial for uppercase or alias forms.
-        }
-        Material material = Material.matchMaterial(input);
-        if (material == null || !material.isBlock()) {
-            sendMessage(sender, settings.messages().invalidBlockMessage().replace("<input>", input));
-            return null;
-        }
-        return material.createBlockData();
-    }
-
-    private boolean applyDatapackChanges(PluginSettings current, boolean logNoChangesMessage) {
+    private DatapackSyncResult applyDatapackChanges(PluginSettings current, boolean logNoChangesMessage) {
         Set<Path> saveRoots = discoverSaveRoots();
         if (saveRoots.isEmpty()) {
             getLogger().warning("No world save folders were found. Nothing to update.");
-            return false;
+            return DatapackSyncResult.UNCHANGED;
         }
 
         boolean changedAny = false;
+        boolean failedAny = false;
         for (Path saveRoot : saveRoots) {
             try {
                 boolean changed = DatapackWriter.syncDatapack(
@@ -1291,16 +1472,22 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
                     getLogger().info("Datapack is already up to date in " + saveRoot);
                 }
             } catch (IOException ex) {
+                failedAny = true;
                 getLogger().log(Level.SEVERE, "Failed to write datapack into " + saveRoot, ex);
             }
         }
 
+        if (failedAny) {
+            return DatapackSyncResult.FAILED;
+        }
         if (changedAny) {
             getLogger().warning("Build height files were created or changed. Fully restart the server to apply them.");
-        } else if (logNoChangesMessage) {
+            return DatapackSyncResult.UPDATED;
+        }
+        if (logNoChangesMessage) {
             getLogger().info("No changes were needed. If you just installed the plugin, a normal server restart is still required.");
         }
-        return changedAny;
+        return DatapackSyncResult.UNCHANGED;
     }
 
     private Set<Path> discoverSaveRoots() {
@@ -1328,8 +1515,11 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
 
     private Path findSaveRoot(Path worldFolder) {
         Path normalized = worldFolder.toAbsolutePath().normalize();
-        // Since MC 26.3, dimension folders can point to <world>/dimensions/<namespace>/<dimension>.
-        // Only treat "dimensions" as the save layout when it is exactly 2 levels above the world folder.
+        // Check the world folder itself first so parent directory names like /srv/dimensions/... never mislead discovery.
+        if (Files.exists(normalized.resolve("level.dat"))) {
+            return normalized;
+        }
+        // MC 26.3+ dimension layout: <saveRoot>/dimensions/<namespace>/<dimension>.
         Path namespaceDir = normalized.getParent();
         Path dimensionsDir = namespaceDir != null ? namespaceDir.getParent() : null;
         if (dimensionsDir != null
@@ -1338,15 +1528,19 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
             && dimensionsDir.getParent() != null) {
             return dimensionsDir.getParent();
         }
-
-        Path current = normalized;
-        for (int i = 0; i < 4 && current != null; i++) {
-            if (Files.exists(current.resolve("level.dat"))) {
-                return current;
-            }
-            current = current.getParent();
-        }
         return normalized;
+    }
+
+    private enum DatapackSyncResult {
+        UNCHANGED,
+        UPDATED,
+        FAILED
+    }
+
+    private enum LoadedAmbientLightState {
+        PRESENT,
+        MISSING,
+        NOT_APPLICABLE
     }
 
     private enum DenyReason {
@@ -1381,8 +1575,6 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
         RestrictionSettings restrictions,
         Map<String, Integer> worldTargetOverrides,
         PluginMessages messages,
-        AdminTools adminTools,
-        LoggingSettings loggingSettings,
         CompatibilityProfile compatibilityProfile
     ) {
         private DimensionSpec dimensionForWorld(World world) {
@@ -1441,7 +1633,7 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
         String reloadPermission,
         String statusPermission,
         String setPermission,
-        String fillPermission,
+        String relightPermission,
         String limitPermissionPrefix,
         String deniedBuildMessage,
         String deniedBreakMessage,
@@ -1450,47 +1642,9 @@ public final class WorldHeightLimitPlugin extends JavaPlugin implements Listener
         String reloadSuccessMessage,
         String reloadNoDatapackChangesMessage,
         String restartRequiredMessage,
-        String fillSuccessMessage,
-        String fillScheduledMessage,
-        String platformSuccessMessage,
-        String fillTooLargeMessage,
-        String invalidBlockMessage,
-        String playersOnlyMessage,
         String invalidNumberMessage,
         NotificationMode notificationMode,
         long notificationCooldownMillis
     ) {
-    }
-
-    private record AdminTools(int maxFillBlocks) {
-    }
-
-    private record LoggingSettings(boolean suppressHeightmapWarnings) {
-    }
-
-    private record FillSelection(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
-        private static FillSelection of(int x1, int y1, int z1, int x2, int y2, int z2) {
-            return new FillSelection(
-                Math.min(x1, x2),
-                Math.min(y1, y2),
-                Math.min(z1, z2),
-                Math.max(x1, x2),
-                Math.max(y1, y2),
-                Math.max(z1, z2)
-            );
-        }
-
-        private FillSelection clampY(int worldMinY, int worldMaxY) {
-            int clampedMinY = Math.max(minY, worldMinY);
-            int clampedMaxY = Math.min(maxY, worldMaxY);
-            if (clampedMinY > clampedMaxY) {
-                return null;
-            }
-            return new FillSelection(minX, clampedMinY, minZ, maxX, clampedMaxY, maxZ);
-        }
-
-        private long volume() {
-            return HeightLimitMath.fillVolume(minX, minY, minZ, maxX, maxY, maxZ);
-        }
     }
 }

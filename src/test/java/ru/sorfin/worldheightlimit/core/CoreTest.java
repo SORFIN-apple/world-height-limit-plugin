@@ -30,8 +30,11 @@ class CoreTest {
         assertEquals(CompatibilityProfile.V1_21_9_TO_1_21_10, CompatibilityProfile.detect("1.21.10"));
         assertEquals(CompatibilityProfile.V1_21_11, CompatibilityProfile.detect("1.21.11"));
         assertEquals(CompatibilityProfile.V26_1, CompatibilityProfile.detect("26.1.2"));
+        assertEquals(CompatibilityProfile.V26_1, CompatibilityProfile.detect("26.1.3"));
         assertEquals(CompatibilityProfile.V26_2, CompatibilityProfile.detect("26.2"));
+        assertEquals(CompatibilityProfile.V26_2, CompatibilityProfile.detect("26.2.1"));
         assertEquals(CompatibilityProfile.V26_3, CompatibilityProfile.detect("26.3"));
+        assertEquals(CompatibilityProfile.V26_3, CompatibilityProfile.detect("26.3.1"));
         assertNull(CompatibilityProfile.detect("27.0"));
     }
 
@@ -63,9 +66,24 @@ class CoreTest {
                 assertTrue(infiniburn.startsWith("#"), "Expected # for " + profile);
             }
 
-            // 1.21.9-1.21.10 must respect configured cloudHeight (rounded)
+            // 1.21.6-1.21.10 must respect configured cloudHeight (rounded)
+            if (profile == CompatibilityProfile.V1_21_6
+                || profile == CompatibilityProfile.V1_21_7_TO_1_21_8
+                || profile == CompatibilityProfile.V1_21_9_TO_1_21_10) {
+                assertEquals(257, owJson.get("cloud_height").getAsInt(), "cloud_height for " + profile);
+            }
+
+            // 1.21.9-1.21.10 End flash lighting fields (introduced in 25w33a)
             if (profile == CompatibilityProfile.V1_21_9_TO_1_21_10) {
-                assertEquals(257, owJson.get("cloud_height").getAsInt());
+                assertEquals(0.25, endJson.get("ambient_light").getAsDouble(), 1e-6);
+                assertTrue(endJson.get("has_skylight").getAsBoolean());
+                assertEquals(15, endJson.get("monster_spawn_light_level").getAsInt());
+            }
+
+            // MIN_MINOR_ARRAY pack.mcmeta must start at minor 0 (e.g. [94, 0], not [94, 1])
+            if (profile == CompatibilityProfile.V1_21_11 || profile == CompatibilityProfile.V26_1 || profile == CompatibilityProfile.V26_2) {
+                JsonObject pack = meta.getAsJsonObject("pack");
+                assertEquals(0, pack.getAsJsonArray("min_format").get(1).getAsInt(), "min_format minor for " + profile);
             }
 
             // 26.x must include default_clock, has_ender_dragon_fight, ambient_light_color, and End sky_light_color
@@ -163,11 +181,23 @@ class CoreTest {
         assertTrue(Files.exists(dimDir.resolve("the_nether.json")));
         assertTrue(Files.exists(dimDir.resolve("the_end.json")));
 
+        // Corrupt overworld.json with invalid UTF-8 bytes -> syncDatapack must self-heal instead of throwing
+        Files.write(dimDir.resolve("overworld.json"), new byte[] { (byte) 0xFF, (byte) 0xFE, 0x00 });
+        assertTrue(DatapackWriter.syncDatapack(tempDir, "test-pack", CompatibilityProfile.V26_3, ow, nether, end));
+        assertFalse(DatapackWriter.syncDatapack(tempDir, "test-pack", CompatibilityProfile.V26_3, ow, nether, end));
+
         // Disable Nether -> file must be deleted and sync must return true
         DimensionSpec netherDisabled = DimensionSpec.create("nether", false, 0, 511, 512, null);
         assertTrue(DatapackWriter.syncDatapack(tempDir, "test-pack", CompatibilityProfile.V26_3, ow, netherDisabled, end));
         assertFalse(Files.exists(dimDir.resolve("the_nether.json")));
         assertFalse(DatapackWriter.syncDatapack(tempDir, "test-pack", CompatibilityProfile.V26_3, ow, netherDisabled, end));
+
+        // Disable all three dimensions -> entire generated datapack directory must be deleted cleanly
+        DimensionSpec owDisabled = DimensionSpec.create("overworld", false, -64, 1023, 1088, 192.33);
+        DimensionSpec endDisabled = DimensionSpec.create("end", false, 0, 511, 512, null);
+        assertTrue(DatapackWriter.syncDatapack(tempDir, "test-pack", CompatibilityProfile.V26_3, owDisabled, netherDisabled, endDisabled));
+        assertFalse(Files.exists(tempDir.resolve("datapacks/test-pack")));
+        assertFalse(DatapackWriter.syncDatapack(tempDir, "test-pack", CompatibilityProfile.V26_3, owDisabled, netherDisabled, endDisabled));
     }
 
     @Test
@@ -205,19 +235,12 @@ class CoreTest {
     }
 
     @Test
-    void fillVolumeHandlesIntOverflowSafely() {
-        assertEquals(1L, HeightLimitMath.fillVolume(0, 0, 0, 0, 0, 0));
-        assertEquals(27L, HeightLimitMath.fillVolume(-1, -1, -1, 1, 1, 1));
-        assertEquals(Long.MAX_VALUE, HeightLimitMath.fillVolume(-2_000_000_000, 0, -2_000_000_000, 2_000_000_000, 100, 2_000_000_000));
-    }
-
-    @Test
     void formatMiniTagsPreservesCommandPlaceholders() {
         String formatted = HeightLimitMath.formatMiniTags(
-            "<yellow>/whl fill <x1> <y1> <z1> <x2> <y2> <z2> <block> <gray>- fill"
+            "<yellow>/whl set [all|overworld|nether|end] <maxY> [confirm] <gray>- change height"
         );
-        assertTrue(formatted.contains("<x1> <y1> <z1> <x2> <y2> <z2> <block>"));
-        assertTrue(formatted.startsWith("\u00a7e/whl fill "));
-        assertTrue(formatted.contains("\u00a77- fill"));
+        assertTrue(formatted.contains("<maxY>"));
+        assertTrue(formatted.startsWith("\u00a7e/whl set "));
+        assertTrue(formatted.contains("\u00a77- change height"));
     }
 }

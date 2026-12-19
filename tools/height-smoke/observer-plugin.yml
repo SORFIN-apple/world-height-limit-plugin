@@ -1,4 +1,8 @@
 name: HeightSmokeObserver
-version: 1.0
+version: 1.1
 main: ru.sorfin.heightprobe.BlockObserver
-api-version: '1.21'
+api-version: '1.17'
+commands:
+  heightprobe:
+    description: Test-only world height, block fill, and lighting probe.
+    usage: /heightprobe <dim|chunk|block|fill|platform>

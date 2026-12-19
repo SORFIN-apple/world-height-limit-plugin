@@ -15,14 +15,14 @@ Source repository for World Height Limit, a Minecraft plugin and mod that raises
   - Full bypass (`highbuildlimit.bypass`), tiered height permissions (`worldheightlimit.limit.<Y>`), and per-world overrides (`world-overrides`).
   - Build restriction enforcement on Fabric (with optional Fabric Permissions API / LuckPerms support) and NeoForge.
 - In-game `/worldheightlimit set [all|overworld|nether|end] <maxY> [confirm]` with lowering protection across all platforms.
-- Tab completion, relative `~` coordinates, BlockState support, and Folia-safe `/fill` and `/platform` admin commands.
-- `/worldheightlimit debug` compares the actual loaded world height against the generated datapack.
+- Safe non-destructive `/worldheightlimit relight [radius|all|<world>]` on Paper/Purpur `1.21+` to recalculate lighting for **currently loaded chunks only** (including with `all` — unloaded chunks are never force-loaded) without modifying blocks.
+- `/worldheightlimit debug [world]` compares the actual loaded world height and loaded `ambient_light_color` against the generated datapack.
 
 ## Supported versions
 
 | Platform | Minecraft versions | Release file |
 | --- | --- | --- |
-| Bukkit / Spigot / Paper / Purpur / Folia | `1.17` - `26.3` | `WorldHeightLimit-v2.0.1-Server-1.17-26.3.jar` |
+| Bukkit / Spigot / Paper / Purpur / Folia | `1.17` - `26.3` | `WorldHeightLimit-v2.0.2-Server-1.17-26.3.jar` |
 | Fabric | `1.19.x`, `1.20-1.20.4`, `1.20.5-1.20.6`, `1.21-1.21.11` | `WorldHeightLimit-v2.0.0-Fabric-<range>.jar` |
 | NeoForge | `1.20.2-1.20.4`, `1.20.5-1.20.6`, `1.21-1.21.11` | `WorldHeightLimit-v2.0.0-NeoForge-<range>.jar` |
 
@@ -35,12 +35,11 @@ Primary command: `/worldheightlimit` (aliases: `/highbuildlimit`, `/whl`).
 | Command | Server permission | Purpose |
 | --- | --- | --- |
 | `/whl status` | `highbuildlimit.status` | Show current height and restriction settings |
-| `/whl debug` | `highbuildlimit.status` | Compare loaded world height against generated datapack |
+| `/whl debug [world]` | `highbuildlimit.status` | Compare loaded world height and lighting against generated datapack |
 | `/whl worlds` | `highbuildlimit.status` | List loaded worlds and their Y ranges |
 | `/whl set [all\|overworld\|nether\|end] <maxY> [confirm]` | `highbuildlimit.set` | Change target height (`confirm` required when lowering) |
+| `/whl relight [radius\|all\|<world>]` | `highbuildlimit.relight` | Recalculate lighting for **currently loaded chunks only** (`all` = loaded chunks across loaded worlds; Paper/Purpur `1.21+`, zero block loss) |
 | `/whl reload` | `highbuildlimit.reload` | Reload config and sync datapack files |
-| `/whl fill <x1> <y1> <z1> <x2> <y2> <z2> <block>` | `highbuildlimit.fill` | Fill an area (supports `~` coords and BlockStates; Folia-safe) |
-| `/whl platform <radius> <block> [y]` | `highbuildlimit.fill` | Create a square platform around the player |
 | `/whl help` | - | Show command help |
 
 Build permissions:
@@ -64,7 +63,7 @@ Requires Java 21 to build (the universal server plugin targets Java 16 bytecode 
 # Run unit tests and build the universal server plugin JAR
 ./gradlew test build
 
-# Build all targets and package release-v2.0.0/ with SHA-256 checksums
+# Build all targets and package release-v2.0.2/ with SHA-256 checksums
 ./tools/package-release.sh
 ```
 
@@ -74,6 +73,11 @@ Requires Java 21 to build (the universal server plugin targets Java 16 bytecode 
 - A full server restart (or world reload in singleplayer) is required after the first launch or any datapack height change.
 - Removing a height-expanding datapack from a world with blocks above vanilla height can damage or hide those blocks.
 - Stable vanilla datapacks support `Y = -2032` to `2031` (total height `<= 4064`).
+- **Lighting recovery by server engine:**
+  - **Paper / Purpur `1.21+` (including `26.3`)**: back up worlds, upgrade to `2.0.2` and perform a full restart so the fixed datapack loads, then run `/whl relight` (or `/paper fixlight 32` in-game) in affected areas. `/whl relight` (including `/whl relight all`) only processes **currently loaded chunks**; move into unloaded affected areas and run it again. **Do not use `--forceUpgrade` on Paper `26.1+` / `26.3`** (Paper disables `--forceUpgrade` and exits on startup).
+  - **Older Paper (`1.17` – `1.20.6`)**: run `/paper fixlight` in-game as an operator.
+  - **Spigot / Bukkit**: back up all worlds and run your Spigot or Vanilla server JAR once with `--forceUpgrade --eraseCache --nogui` (note: Multiverse worlds are not upgraded automatically).
+  - **Folia**: fully restart onto `2.0.2+` first to restore dimension ambient lighting; global chunk relighting is unavailable on Folia, so trigger local light updates or relight a backup on Paper.
 
 ## License
 
